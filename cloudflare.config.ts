@@ -15,6 +15,9 @@ export default defineConfig({
     env: {
       // Workers AI для консультанта; локально ходит в настоящий Cloudflare
       AI: bindings.ai({ dev: { remote: true } }),
+      // Фотостудия: картинки товаров и пароль владельца
+      PHOTOS: bindings.kv(),
+      STUDIO_PASSWORD: bindings.secret(),
     },
   },
 })

@@ -25,7 +25,7 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { createOrder } from '../api'
 import { formatPrice } from '../format'
 import { QuantityControl } from './QuantityControl'
-import { ToyArt } from './ToyArt'
+import { ProductArt } from './ProductArt'
 
 export interface CartLine {
   product: Product
@@ -161,7 +161,7 @@ export function CartDrawer({
                       {index > 0 && <Separator />}
                       <div className="flex items-center gap-3 py-2">
                         <div className="size-12 shrink-0">
-                          <ToyArt shape={product.shape} colors={product.colors} />
+                          <ProductArt product={product} />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div>{product.name}</div>

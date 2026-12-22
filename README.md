@@ -17,11 +17,20 @@
 
 - `shared/catalog.ts` — товары, цены (в тенге) и стоимость доставки
 - `src/` — сайт на React; компоненты shadcn/ui в `src/components/ui`, цвета и тёмная тема в `src/index.css`
-- `worker/index.ts` — API: `GET /api/products`, `POST /api/orders`, `POST /api/consultant`, `POST /api/consultant/order`
+- `worker/index.ts` — API: `GET /api/products`, `POST /api/orders`, `POST /api/consultant`, `POST /api/consultant/order`, `/api/studio/*` и `/api/photos/*` (`worker/studio.ts`)
 - `worker/order.ts`, `shared/order.ts` — функция `prepare_order` (только черновик) и подтверждение заказа кнопкой
 - `worker/consultant.ts` — ИИ-консультант: модель `@cf/google/gemma-4-26b-a4b-it` (Workers AI, binding `AI`) сама вызывает функцию `find_products`, код проверяет её аргументы и ищет по каталогу; локально binding ходит в настоящий Cloudflare (`dev: { remote: true }`)
 - `shared/consultant.ts` — лимит вопроса (500 символов), формат истории чата и журнала вызовов
 - `cloudflare.config.ts` — настройки Cloudflare
+
+## Фотостудия
+
+Страница `/studio` (ссылка в подвале): выбираете товар, пишете промпт по-русски, жмёте «Создать». Промпт переводит `@cf/google/gemma-4-26b-a4b-it`, перевод виден на странице, картинку делает `@cf/black-forest-labs/flux-2-klein-4b`. Любую версию можно скачать или поставить на сайт кнопкой «Заменить на сайте».
+
+- **Пароль.** Без секрета `STUDIO_PASSWORD` студия не работает. На Cloudflare задайте его в настройках Worker (Variables and Secrets), локально — в `.dev.vars` по образцу `.dev.vars.example`.
+- **Хранение.** Фото и версии лежат в Workers KV (binding `PHOTOS`). Изменения видны на сайте с задержкой до минуты.
+- **Исходное фото.** Модель получает картинку 511×511. Пока своё фото не загружено, это рисунок из каталога.
+- **Лимит.** Каждая генерация тратит дневной лимит Workers AI.
 
 ## Цены
 

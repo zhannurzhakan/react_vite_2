@@ -1,5 +1,6 @@
 import { handleConsultant } from './consultant'
 import { handleOrderConfirm } from './order'
+import { catalogWithPhotos, handleStudio, servePhoto } from './studio'
 import {
   MAX_QUANTITY,
   deliveryPrice,
@@ -74,11 +75,11 @@ async function createOrder(request: Request) {
 }
 
 export default {
-  fetch(request, env) {
+  async fetch(request, env) {
     const { pathname } = new URL(request.url)
 
     if (pathname === '/api/products' && request.method === 'GET') {
-      return Response.json(products)
+      return Response.json(await catalogWithPhotos(env))
     }
 
     if (pathname === '/api/orders' && request.method === 'POST') {
@@ -91,6 +92,14 @@ export default {
 
     if (pathname === '/api/consultant/order' && request.method === 'POST') {
       return handleOrderConfirm(request)
+    }
+
+    if (pathname.startsWith('/api/studio/')) {
+      return handleStudio(request, env)
+    }
+
+    if (pathname.startsWith('/api/photos/') && request.method === 'GET') {
+      return servePhoto(request, env)
     }
 
     return error('Не найдено', 404)

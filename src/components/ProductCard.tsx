@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/card'
 import { formatPrice } from '../format'
 import { QuantityControl } from './QuantityControl'
-import { ToyArt } from './ToyArt'
+import { ProductArt } from './ProductArt'
 
 interface Props {
   product: Product
@@ -27,7 +27,7 @@ export function ProductCard({ product, quantity, onQuantityChange }: Props) {
           </Badge>
         )}
         <div className="aspect-square w-full max-w-37.5">
-          <ToyArt shape={product.shape} colors={product.colors} />
+          <ProductArt product={product} />
         </div>
       </div>
 

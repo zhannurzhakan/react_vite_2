@@ -1,0 +1,25 @@
+// «Фотостудия»: общие для сайта и Worker лимиты и форматы.
+
+export const MAX_PROMPT_LENGTH = 500
+/** FLUX.2 принимает входные картинки только меньше 512×512 */
+export const MAX_SOURCE_SIDE = 511
+export const MAX_SOURCE_BYTES = 2 * 1024 * 1024
+export const OUTPUT_SIDE = 1024
+
+export interface PhotoVersion {
+  id: string
+  /** Промпт, как его написал владелец */
+  prompt: string
+  /** Перевод, который получила модель */
+  promptEn: string
+  createdAt: string
+  url: string
+}
+
+export interface StudioProduct {
+  /** Исходное фото; null, пока его нет и показывается рисунок */
+  originalUrl: string | null
+  versions: PhotoVersion[]
+  /** id версии на сайте, 'original' или null (на сайте рисунок) */
+  current: string | null
+}

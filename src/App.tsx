@@ -244,7 +244,10 @@ function App() {
       </div>
 
       <footer className="border-t px-4 py-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] text-center text-sm text-muted-foreground">
-        Ёлкино — демонстрационный магазин новогодних игрушек
+        Ёлкино — демонстрационный магазин новогодних игрушек ·{' '}
+        <a href="/studio" className="underline underline-offset-4">
+          Фотостудия
+        </a>
       </footer>
 
       {consultantMounted && (

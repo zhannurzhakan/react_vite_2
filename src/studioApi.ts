@@ -1,0 +1,48 @@
+import type { PhotoVersion, StudioProduct } from '../shared/studio'
+
+export class StudioError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function call<T>(password: string, path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`/api/studio/${path}`, {
+    ...init,
+    headers: { ...init.headers, 'x-studio-password': encodeURIComponent(password) },
+  }).catch(() => {
+    throw new StudioError('Нет связи с сервером. Попробуйте ещё раз.', 0)
+  })
+  const body = (await response.json().catch(() => null)) as (T & { error?: string }) | null
+  if (!response.ok || !body) {
+    throw new StudioError(body?.error ?? 'Сервер не ответил', response.status)
+  }
+  return body
+}
+
+const json = (body: unknown): RequestInit => ({
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+export const loadStudioProduct = (password: string, id: string) =>
+  call<StudioProduct>(password, `products/${id}`)
+
+export const uploadOriginal = (password: string, id: string, png: Blob) =>
+  call<{ originalUrl: string }>(password, `original/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'image/png' },
+    body: png,
+  })
+
+export const translatePrompt = (password: string, prompt: string) =>
+  call<{ promptEn: string }>(password, 'translate', json({ prompt }))
+
+export const generatePhoto = (password: string, id: string, prompt: string, promptEn: string) =>
+  call<PhotoVersion>(password, `generate/${id}`, json({ prompt, promptEn }))
+
+export const publishPhoto = (password: string, id: string, version: string | null) =>
+  call<{ current: string | null }>(password, `publish/${id}`, json({ version }))
