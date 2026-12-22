@@ -15,10 +15,9 @@ export default defineConfig({
     env: {
       // Workers AI для консультанта; локально ходит в настоящий Cloudflare
       AI: bindings.ai({ dev: { remote: true } }),
-      // Фотостудия: картинки товаров и пароль владельца
+      // Фотостудия: картинки товаров
       // id уже созданного хранилища react-vite-2-photos (это не секрет)
       PHOTOS: bindings.kv({ id: '07458993aa2540d198ceaf2f54dcefa4' }),
-      STUDIO_PASSWORD: bindings.secret(),
     },
   },
 })

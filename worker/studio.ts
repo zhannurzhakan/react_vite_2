@@ -26,22 +26,6 @@ function fail(message: string, status = 400) {
 
 const isProduct = (id: string) => products.some((product) => product.id === id)
 
-/** Пароль сравниваем по хешам, чтобы время ответа его не выдавало. */
-async function isOwner(request: Request, env: Env) {
-  const header = request.headers.get('x-studio-password')
-  if (!header || !env.STUDIO_PASSWORD) return false
-  const digest = async (text: string) =>
-    new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
-  let given: string
-  try {
-    given = decodeURIComponent(header)
-  } catch {
-    return false
-  }
-  const [a, b] = await Promise.all([digest(given), digest(env.STUDIO_PASSWORD)])
-  return a.reduce((diff, byte, i) => diff | (byte ^ b[i]), 0) === 0
-}
-
 function imageType(bytes: Uint8Array) {
   if (bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png'
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg'
@@ -199,10 +183,6 @@ async function publish(request: Request, env: Env, productId: string) {
 }
 
 export async function handleStudio(request: Request, env: Env) {
-  // Генерация тратит лимит Workers AI и меняет витрину, поэтому только по паролю
-  if (!env.STUDIO_PASSWORD) return fail('Пароль фотостудии не задан на сервере', 503)
-  if (!(await isOwner(request, env))) return fail('Неверный пароль', 401)
-
   const { pathname } = new URL(request.url)
   const [, , , action, productId] = pathname.split('/')
   const { method } = request
