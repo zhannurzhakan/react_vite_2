@@ -7,11 +7,13 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  StudioError,
   generatePhoto,
   loadStudioProduct,
   publishPhoto,
@@ -20,6 +22,8 @@ import {
 } from '../studioApi'
 import { toSquarePng } from '../toPng'
 import { ToyArt } from './ToyArt'
+
+const PASSWORD_KEY = 'studio-password'
 
 /** Рисунок товара как картинка: он служит исходным фото, пока нет настоящего. */
 function drawing(product: Product) {
@@ -34,6 +38,7 @@ const message = (caught: unknown) =>
   caught instanceof Error ? caught.message : 'Что-то пошло не так'
 
 export default function Studio() {
+  const [password, setPassword] = useState(() => sessionStorage.getItem(PASSWORD_KEY) ?? '')
   const [productId, setProductId] = useState(products[0].id)
   const [data, setData] = useState<StudioProduct | null>(null)
   const [prompt, setPrompt] = useState('')
@@ -44,18 +49,27 @@ export default function Studio() {
   const fileInput = useRef<HTMLInputElement>(null)
   const product = products.find((p) => p.id === productId)!
 
-  const report = (caught: unknown) => setError(message(caught))
+  const forgetPassword = () => {
+    sessionStorage.removeItem(PASSWORD_KEY)
+    setPassword('')
+  }
+
+  const report = (caught: unknown) => {
+    if (caught instanceof StudioError && caught.status === 401) forgetPassword()
+    setError(message(caught))
+  }
 
   useEffect(() => {
+    if (!password) return
     let stale = false
-    loadStudioProduct(productId).then(
+    loadStudioProduct(password, productId).then(
       (loaded) => !stale && setData(loaded),
       (caught) => !stale && report(caught),
     )
     return () => {
       stale = true
     }
-  }, [productId])
+  }, [password, productId])
 
   const selectProduct = (id: string) => {
     setProductId(id)
@@ -80,7 +94,7 @@ export default function Studio() {
   }
 
   const saveOriginal = async (source: Blob) => {
-    const { originalUrl } = await uploadOriginal(productId, await toSquarePng(source))
+    const { originalUrl } = await uploadOriginal(password, productId, await toSquarePng(source))
     setData((old) => old && { ...old, originalUrl })
   }
 
@@ -88,21 +102,44 @@ export default function Studio() {
     event.preventDefault()
     void run('Переводим промпт…', async () => {
       setTranslation('')
-      const { promptEn } = await translatePrompt(prompt)
+      const { promptEn } = await translatePrompt(password, prompt)
       setTranslation(promptEn)
       setBusy('Создаём фото…')
       if (!data?.originalUrl) await saveOriginal(drawing(product))
-      const version = await generatePhoto(productId, prompt.trim(), promptEn)
+      const version = await generatePhoto(password, productId, prompt.trim(), promptEn)
       setData((old) => old && { ...old, versions: [...old.versions, version] })
     })
   }
 
   const publish = (version: string | null) =>
     void run('Меняем фото на сайте…', async () => {
-      const { current } = await publishPhoto(productId, version)
+      const { current } = await publishPhoto(password, productId, version)
       setData((old) => old && { ...old, current })
       setNotice('Готово. На сайте фото обновится в течение минуты.')
     })
+
+  if (!password) {
+    return (
+      <Page>
+        <form
+          className="grid max-w-sm gap-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const value = String(new FormData(event.currentTarget).get('password') ?? '')
+            if (!value) return
+            sessionStorage.setItem(PASSWORD_KEY, value)
+            setError('')
+            setPassword(value)
+          }}
+        >
+          <Label htmlFor="password">Пароль владельца</Label>
+          <Input id="password" name="password" type="password" autoComplete="current-password" />
+          <Button type="submit">Войти</Button>
+        </form>
+        {error && <Failure text={error} />}
+      </Page>
+    )
+  }
 
   const originalSrc = data?.originalUrl
 

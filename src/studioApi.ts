@@ -1,11 +1,24 @@
 import type { PhotoVersion, StudioProduct } from '../shared/studio'
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`/api/studio/${path}`, init).catch(() => {
-    throw new Error('Нет связи с сервером. Попробуйте ещё раз.')
+export class StudioError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function call<T>(password: string, path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`/api/studio/${path}`, {
+    ...init,
+    headers: { ...init.headers, 'x-studio-password': encodeURIComponent(password) },
+  }).catch(() => {
+    throw new StudioError('Нет связи с сервером. Попробуйте ещё раз.', 0)
   })
   const body = (await response.json().catch(() => null)) as (T & { error?: string }) | null
-  if (!response.ok || !body) throw new Error(body?.error ?? 'Сервер не ответил')
+  if (!response.ok || !body) {
+    throw new StudioError(body?.error ?? 'Сервер не ответил', response.status)
+  }
   return body
 }
 
@@ -15,21 +28,21 @@ const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 })
 
-export const loadStudioProduct = (id: string) =>
-  call<StudioProduct>(`products/${id}`)
+export const loadStudioProduct = (password: string, id: string) =>
+  call<StudioProduct>(password, `products/${id}`)
 
-export const uploadOriginal = (id: string, png: Blob) =>
-  call<{ originalUrl: string }>(`original/${id}`, {
+export const uploadOriginal = (password: string, id: string, png: Blob) =>
+  call<{ originalUrl: string }>(password, `original/${id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'image/png' },
     body: png,
   })
 
-export const translatePrompt = (prompt: string) =>
-  call<{ promptEn: string }>('translate', json({ prompt }))
+export const translatePrompt = (password: string, prompt: string) =>
+  call<{ promptEn: string }>(password, 'translate', json({ prompt }))
 
-export const generatePhoto = (id: string, prompt: string, promptEn: string) =>
-  call<PhotoVersion>(`generate/${id}`, json({ prompt, promptEn }))
+export const generatePhoto = (password: string, id: string, prompt: string, promptEn: string) =>
+  call<PhotoVersion>(password, `generate/${id}`, json({ prompt, promptEn }))
 
-export const publishPhoto = (id: string, version: string | null) =>
-  call<{ current: string | null }>(`publish/${id}`, json({ version }))
+export const publishPhoto = (password: string, id: string, version: string | null) =>
+  call<{ current: string | null }>(password, `publish/${id}`, json({ version }))
