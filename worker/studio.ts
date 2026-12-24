@@ -131,8 +131,11 @@ async function translate(request: Request, env: Env, productId: string) {
         role: 'system',
         content:
           'You write the final English prompt for an image model that edits a product photo. The input is the product and the shop owner\'s request in Russian. ' +
-          'First translate the request faithfully and keep every requirement: how many items, where and how they are placed, the setting, people. Do not drop, soften or replace anything, and do not add new objects. ' +
+          'First translate the request faithfully and keep every requirement: how many items, where and how they are placed, the setting, people. Do not drop, soften or replace anything, and add no new objects or people beyond a surface or support the product physically needs. ' +
           'Then add two or three short sentences: the product is a real three-dimensional physical object made of the material that fits its description, with natural light and shadows, photographed rather than drawn; it keeps its original shape, and you write out its actual colours and pattern from the product description; it is sharp and clearly visible. Never mention a reference image or original photo. ' +
+          'Make the scene physically believable. Give the real size from the description as a comparison a picture can show (for example: small, fits in an open palm), and keep it in proportion to hands, people and furniture; identical copies are all the same size. ' +
+          'Every item stands, lies, hangs from a visible thread or hook, or is held: nothing floats. ' +
+          'For a large place such as a hall, room or street, frame a close view: the product arranged neatly as a display on a table, stand or shelf in the foreground, with the place visible and softly blurred behind, so the small product stays clearly visible without being enlarged. ' +
           'When the request says otherwise about the product (several copies, small, far away, partly hidden), the request wins. Use positive statements. Reply with the prompt alone.',
       },
       { role: 'user', content: `Product: ${describe(productId)}\nRequest: ${prompt}` },
@@ -297,7 +300,7 @@ async function fix(request: Request, env: Env, productId: string) {
       {
         role: 'system',
         content:
-          'Ты улучшаешь промпт для модели, которая делает фото товара из исходной картинки. Проверка нашла проблему. Напиши ОДНУ новую строку промпта по-русски, которая её исправит. Строка описывает, как картинка должна выглядеть ПОСЛЕ исправления, а не саму проблему: никогда не пиши, что ошибочная вещь есть на картинке. Для лишнего предмета пиши, что на его месте пусто, например: «На столе только товар, вокруг него чистая свободная поверхность». Не повторяй и не отменяй прежние строки. Не ссылайся на исходное фото и не пиши «как на фото»: цвет, форму и узор называй словами. Если строка с тем же смыслом уже есть, реши проблему другими словами. Не длиннее 150 символов. Ответь только этой строкой.',
+          'Ты улучшаешь промпт для модели, которая делает фото товара из исходной картинки. Проверка нашла проблему. Напиши ОДНУ новую строку промпта по-русски, которая её исправит. Строка описывает, как картинка должна выглядеть ПОСЛЕ исправления, а не саму проблему: никогда не пиши, что ошибочная вещь есть на картинке. Для лишнего предмета пиши, что на его месте пусто, например: «На столе только товар, вокруг него чистая свободная поверхность». Не повторяй и не отменяй прежние строки. Не ссылайся на исходное фото и не пиши «как на фото»: цвет, форму и узор называй словами. Если строка с тем же смыслом уже есть, реши проблему другими словами. Если проблема в размере, называй настоящий размер сравнением (например, помещается на ладони); товар не должен парить в воздухе. Не длиннее 150 символов. Ответь только этой строкой.',
       },
       {
         role: 'user',
