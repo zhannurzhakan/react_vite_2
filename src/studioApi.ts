@@ -1,4 +1,4 @@
-import type { PhotoVersion, StudioProduct } from '../shared/studio'
+import type { CheckAnswer, PhotoVersion, StudioProduct } from '../shared/studio'
 
 export class StudioError extends Error {
   status: number
@@ -43,6 +43,9 @@ export const translatePrompt = (password: string, prompt: string) =>
 
 export const generatePhoto = (password: string, id: string, prompt: string, promptEn: string) =>
   call<PhotoVersion>(password, `generate/${id}`, json({ prompt, promptEn }))
+
+export const checkPhoto = (password: string, id: string, version: string) =>
+  call<{ answers: CheckAnswer[] }>(password, `check/${id}`, json({ version }))
 
 export const publishPhoto = (password: string, id: string, version: string | null) =>
   call<{ current: string | null }>(password, `publish/${id}`, json({ version }))

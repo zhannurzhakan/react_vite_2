@@ -1,8 +1,8 @@
-import { DownloadIcon, UploadIcon } from 'lucide-react'
+import { CheckIcon, DownloadIcon, UploadIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { products, type Product } from '../../shared/catalog'
-import { MAX_PROMPT_LENGTH, type StudioProduct } from '../../shared/studio'
+import { MAX_PROMPT_LENGTH, type CheckAnswer, type StudioProduct } from '../../shared/studio'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -14,6 +14,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import {
   StudioError,
+  checkPhoto,
   generatePhoto,
   loadStudioProduct,
   publishPhoto,
@@ -46,6 +47,8 @@ export default function Studio() {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // Ответы проверки по id версии; после перезагрузки страницы проверяем заново
+  const [checks, setChecks] = useState<Record<string, CheckAnswer[]>>({})
   const fileInput = useRef<HTMLInputElement>(null)
   const product = products.find((p) => p.id === productId)!
 
@@ -110,6 +113,12 @@ export default function Studio() {
       setData((old) => old && { ...old, versions: [...old.versions, version] })
     })
   }
+
+  const check = (version: string) =>
+    void run('Проверяем фото…', async () => {
+      const { answers } = await checkPhoto(password, productId, version)
+      setChecks((old) => ({ ...old, [version]: answers }))
+    })
 
   const publish = (version: string | null) =>
     void run('Меняем фото на сайте…', async () => {
@@ -227,6 +236,8 @@ export default function Studio() {
               onSite={data.current === version.id}
               busy={!!busy}
               onPublish={() => publish(version.id)}
+              answers={checks[version.id]}
+              onCheck={() => check(version.id)}
             />
           ))}
         </ul>
@@ -273,6 +284,8 @@ interface PhotoProps {
   onSite: boolean
   busy: boolean
   onPublish?: () => void
+  onCheck?: () => void
+  answers?: CheckAnswer[]
   children?: ReactNode
 }
 
@@ -301,6 +314,19 @@ function Photo(props: PhotoProps) {
               props.fallback
             )}
           </div>
+          {props.answers && (
+            <ul aria-label="Результат проверки" aria-live="polite" className="grid gap-1 text-sm">
+              {props.answers.map((item, i) => (
+                <li key={i}>
+                  {item.question}{' '}
+                  <strong className={item.answer === 'нет' ? 'text-destructive' : undefined}>
+                    {item.answer}
+                  </strong>
+                  . <span className="text-muted-foreground">{item.why}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-medium">{props.title}</h2>
             {props.onSite && <Badge>На сайте</Badge>}
@@ -314,6 +340,12 @@ function Photo(props: PhotoProps) {
             )}
           </div>
           {props.children}
+          {props.onCheck && (
+            <Button variant="outline" disabled={props.busy} onClick={props.onCheck}>
+              <CheckIcon />
+              Проверить
+            </Button>
+          )}
           {props.src && (
             <a href={props.src} download={name} className={buttonVariants({ variant: 'outline' })}>
               <DownloadIcon />

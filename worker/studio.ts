@@ -1,15 +1,18 @@
 import { products } from '../shared/catalog'
+import { checkQuestions } from '../shared/check-questions'
 import {
   MAX_PROMPT_LENGTH,
   MAX_SOURCE_BYTES,
   MAX_SOURCE_SIDE,
   OUTPUT_SIDE,
+  type CheckAnswer,
   type PhotoVersion,
   type StudioProduct,
 } from '../shared/studio'
 
 const IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-4b'
 const TRANSLATE_MODEL = '@cf/google/gemma-4-26b-a4b-it'
+const CHECK_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 
 // Ключи в KV:
 //   original:<товар>             исходное фото (имя картинки в его метаданных)
@@ -180,6 +183,92 @@ async function generate(request: Request, env: Env, productId: string) {
   )
 }
 
+function dataUrl(bytes: Uint8Array) {
+  let binary = ''
+  // Порциями: сразу весь файл в аргументы функции не помещается
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return `data:${imageType(bytes)};base64,${btoa(binary)}`
+}
+
+/** Ответ модели проверяем: по одному «да»/«нет» с пояснением на каждый вопрос. */
+function readAnswers(content: unknown): CheckAnswer[] | null {
+  if (typeof content !== 'string') return null
+  try {
+    // Модель иногда оборачивает JSON в ```: берём то, что между фигурными скобками
+    const json = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)
+    const { answers } = JSON.parse(json) as { answers?: { answer?: unknown; why?: unknown }[] }
+    if (!Array.isArray(answers) || answers.length !== checkQuestions.length) return null
+    const checked: CheckAnswer[] = []
+    for (const [i, item] of answers.entries()) {
+      const answer = String(item?.answer).trim().toLowerCase()
+      if ((answer !== 'да' && answer !== 'нет') || typeof item.why !== 'string') return null
+      checked.push({ question: checkQuestions[i], answer, why: item.why.trim() })
+    }
+    return checked
+  } catch {
+    return null
+  }
+}
+
+/** «Проверить»: модель сравнивает новую картинку с исходным фото. */
+async function check(request: Request, env: Env, productId: string) {
+  const { version } = await readJson(request)
+  if (typeof version !== 'string' || !/^[\w-]{1,64}$/.test(version)) {
+    return fail('Некорректный запрос')
+  }
+  if (!(await env.PHOTOS.get(`version:${productId}:${version}`))) {
+    return fail('Такой версии нет', 404)
+  }
+  const original = await originalId(env, productId)
+  const [source, result] = await Promise.all(
+    [original, version].map((id) =>
+      id ? env.PHOTOS.get(`image:${productId}:${id}`, 'arrayBuffer') : null,
+    ),
+  )
+  if (!source || !result) return fail('Картинка ещё не сохранилась. Повторите через минуту', 409)
+
+  const image = (bytes: ArrayBuffer) => ({
+    type: 'image_url',
+    image_url: { url: dataUrl(new Uint8Array(bytes)) },
+  })
+  const output = (await env.AI.run(CHECK_MODEL, {
+    messages: [
+      {
+        role: 'system',
+        content:
+          'Ты проверяешь фото товара для интернет-магазина. Первая картинка — исходное фото товара, вторая — новая. ' +
+          'Исходное фото может быть простым рисунком: объём, фактура, блики, фон и обстановка на новой картинке могут отличаться, это не делает товар другим. Сравнивай сам товар: что это за вещь, форму, цвет и заметные детали. ' +
+          'Фон и обстановка сцены лишними не считаются. Лишнее — это то, что мешает покупателю понять, что он покупает: посторонние предметы на товаре или вплотную к нему, лишние части, лишние руки. ' +
+          'Ответь на каждый вопрос про новую картинку: сначала одно короткое предложение по-русски с объяснением, затем «да» или «нет», согласное с этим объяснением. ' +
+          'Отвечай только JSON вида {"answers":[{"why":"...","answer":"да"}]}, по одному элементу на вопрос, в том же порядке.',
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Исходное фото:' },
+          image(source),
+          { type: 'text', text: 'Новая картинка:' },
+          image(result),
+          {
+            type: 'text',
+            text: `Вопросы:\n${checkQuestions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`,
+          },
+        ],
+      },
+    ],
+    temperature: 0,
+    max_tokens: 200 + checkQuestions.length * 150,
+    chat_template_kwargs: { enable_thinking: false },
+    response_format: { type: 'json_object' },
+  } as never)) as { choices?: { message?: { content?: unknown } }[] }
+
+  const answers = readAnswers(output.choices?.[0]?.message?.content)
+  if (!answers) return fail('Модель ответила непонятно. Нажмите «Проверить» ещё раз', 502)
+  return Response.json({ answers })
+}
+
 /** «Заменить на сайте»: id версии, 'original' или null — вернуть рисунок. */
 async function publish(request: Request, env: Env, productId: string) {
   const { version } = await readJson(request)
@@ -218,6 +307,9 @@ export async function handleStudio(request: Request, env: Env) {
     }
     if (action === 'generate' && method === 'POST') {
       return await generate(request, env, productId)
+    }
+    if (action === 'check' && method === 'POST') {
+      return await check(request, env, productId)
     }
     if (action === 'publish' && method === 'POST') {
       return await publish(request, env, productId)

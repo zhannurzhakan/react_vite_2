@@ -16,6 +16,13 @@ export interface PhotoVersion {
   url: string
 }
 
+/** Ответ модели на один вопрос проверки */
+export interface CheckAnswer {
+  question: string
+  answer: 'да' | 'нет'
+  why: string
+}
+
 export interface StudioProduct {
   /** Исходное фото; null, пока его нет и показывается рисунок */
   originalUrl: string | null
