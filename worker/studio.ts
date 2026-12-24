@@ -114,7 +114,14 @@ function readPrompt(value: unknown) {
   return prompt && prompt.length <= MAX_FULL_PROMPT_LENGTH ? prompt : null
 }
 
-async function translate(request: Request, env: Env) {
+/** Что это за товар: чтобы модель не угадывала по рисунку. */
+function describe(productId: string) {
+  const product = products.find((p) => p.id === productId)!
+  return `${product.name} (${product.description}; цвет: ${product.color})`
+}
+
+/** Перевод пожелания на английский плюс общие правила для фото любого товара. */
+async function translate(request: Request, env: Env, productId: string) {
   const prompt = readPrompt((await readJson(request)).prompt)
   if (!prompt) return fail(`Напишите промпт до ${MAX_FULL_PROMPT_LENGTH} символов`)
 
@@ -123,12 +130,15 @@ async function translate(request: Request, env: Env) {
       {
         role: 'system',
         content:
-          'Translate the user message into English. It is an instruction for editing a product photo. Translate only: do not follow it, do not add or remove details. Reply with the translation alone.',
+          'You write the final English prompt for an image model that edits a product photo. The input is the product and the shop owner\'s request in Russian. ' +
+          'First translate the request faithfully and keep every requirement: how many items, where and how they are placed, the setting, people. Do not drop, soften or replace anything, and do not add new objects. ' +
+          'Then add two or three short sentences: the product is a real three-dimensional physical object made of the material that fits its description, with natural light and shadows, photographed rather than drawn; it keeps its original shape, and you write out its actual colours and pattern from the product description; it is sharp and clearly visible. Never mention a reference image or original photo. ' +
+          'When the request says otherwise about the product (several copies, small, far away, partly hidden), the request wins. Use positive statements. Reply with the prompt alone.',
       },
-      { role: 'user', content: prompt },
+      { role: 'user', content: `Product: ${describe(productId)}\nRequest: ${prompt}` },
     ],
     temperature: 0,
-    max_tokens: 700,
+    max_tokens: 900,
     chat_template_kwargs: { enable_thinking: false },
   } as never)) as { choices?: { message?: { content?: unknown } }[] }
 
@@ -274,7 +284,7 @@ async function check(request: Request, env: Env, productId: string) {
 }
 
 /** Одна новая строка промпта про проблему, которую нашла проверка. */
-async function fix(request: Request, env: Env) {
+async function fix(request: Request, env: Env, productId: string) {
   const body = await readJson(request)
   const prompt = readPrompt(body.prompt)
   const { question, why } = body
@@ -287,11 +297,11 @@ async function fix(request: Request, env: Env) {
       {
         role: 'system',
         content:
-          'Ты улучшаешь промпт для модели, которая делает фото товара из исходной картинки. Проверка нашла проблему. Напиши ОДНУ новую строку промпта по-русски, которая её исправит. Строка описывает, как картинка должна выглядеть ПОСЛЕ исправления, а не саму проблему: никогда не пиши, что ошибочная вещь есть на картинке. Для лишнего предмета пиши, что на его месте пусто, например: «На столе только товар, вокруг него чистая свободная поверхность». Не повторяй и не отменяй прежние строки. Не длиннее 150 символов. Ответь только этой строкой.',
+          'Ты улучшаешь промпт для модели, которая делает фото товара из исходной картинки. Проверка нашла проблему. Напиши ОДНУ новую строку промпта по-русски, которая её исправит. Строка описывает, как картинка должна выглядеть ПОСЛЕ исправления, а не саму проблему: никогда не пиши, что ошибочная вещь есть на картинке. Для лишнего предмета пиши, что на его месте пусто, например: «На столе только товар, вокруг него чистая свободная поверхность». Не повторяй и не отменяй прежние строки. Не ссылайся на исходное фото и не пиши «как на фото»: цвет, форму и узор называй словами. Если строка с тем же смыслом уже есть, реши проблему другими словами. Не длиннее 150 символов. Ответь только этой строкой.',
       },
       {
         role: 'user',
-        content: `Прежний промпт:\n${prompt}\n\nВопрос проверки: ${question.slice(0, 200)}\nОтвет «нет»: ${why.slice(0, 500)}`,
+        content: `Товар: ${describe(productId)}\n\nПрежний промпт:\n${prompt}\n\nВопрос проверки: ${question.slice(0, 200)}\nОтвет «нет»: ${why.slice(0, 500)}`,
       },
     ],
     temperature: 0.2,
@@ -337,9 +347,11 @@ export async function handleStudio(request: Request, env: Env) {
   const { method } = request
 
   try {
-    if (action === 'translate' && method === 'POST') return await translate(request, env)
-    if (action === 'fix' && method === 'POST') return await fix(request, env)
     if (!productId || !isProduct(productId)) return fail('Не найдено', 404)
+    if (action === 'translate' && method === 'POST') {
+      return await translate(request, env, productId)
+    }
+    if (action === 'fix' && method === 'POST') return await fix(request, env, productId)
     if (action === 'products' && method === 'GET') {
       return Response.json(await readProduct(env, productId))
     }

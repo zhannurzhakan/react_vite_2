@@ -123,7 +123,7 @@ export default function Studio() {
   /** Перевод и один рисунок; label — подпись на кнопке перед каждым действием */
   const draw = async (text: string, label: string) => {
     setBusy(`${label}переводим промпт…`)
-    const { promptEn } = await translatePrompt(password, text)
+    const { promptEn } = await translatePrompt(password, productId, text)
     setTranslation(promptEn)
     setBusy(`${label}создаём фото…`)
     const version = await generatePhoto(password, productId, text, promptEn)
@@ -172,7 +172,7 @@ export default function Studio() {
         if (attempt === MAX_ATTEMPTS) break
 
         setBusy(`${label}дописываем промпт…`)
-        const { line } = await fixPrompt(password, text, problem.question, problem.why)
+        const { line } = await fixPrompt(password, productId, text, problem.question, problem.why)
         update({ added: line })
         // Прежние строки остаются, новая добавляется снизу
         text = `${text}\n${line}`

@@ -38,8 +38,8 @@ export const uploadOriginal = (password: string, id: string, png: Blob) =>
     body: png,
   })
 
-export const translatePrompt = (password: string, prompt: string) =>
-  call<{ promptEn: string }>(password, 'translate', json({ prompt }))
+export const translatePrompt = (password: string, id: string, prompt: string) =>
+  call<{ promptEn: string }>(password, `translate/${id}`, json({ prompt }))
 
 export const generatePhoto = (password: string, id: string, prompt: string, promptEn: string) =>
   call<PhotoVersion>(password, `generate/${id}`, json({ prompt, promptEn }))
@@ -47,8 +47,13 @@ export const generatePhoto = (password: string, id: string, prompt: string, prom
 export const checkPhoto = (password: string, id: string, version: string) =>
   call<{ answers: CheckAnswer[] }>(password, `check/${id}`, json({ version }))
 
-export const fixPrompt = (password: string, prompt: string, question: string, why: string) =>
-  call<{ line: string }>(password, 'fix', json({ prompt, question, why }))
+export const fixPrompt = (
+  password: string,
+  id: string,
+  prompt: string,
+  question: string,
+  why: string,
+) => call<{ line: string }>(password, `fix/${id}`, json({ prompt, question, why }))
 
 export const publishPhoto = (password: string, id: string, version: string | null) =>
   call<{ current: string | null }>(password, `publish/${id}`, json({ version }))
