@@ -218,9 +218,8 @@ async function check(request: Request, env: Env, productId: string) {
   if (typeof version !== 'string' || !/^[\w-]{1,64}$/.test(version)) {
     return fail('Некорректный запрос')
   }
-  if (!(await env.PHOTOS.get(`version:${productId}:${version}`))) {
-    return fail('Такой версии нет', 404)
-  }
+  const stored = await env.PHOTOS.get<Stored>(`version:${productId}:${version}`, 'json')
+  if (!stored) return fail('Такой версии нет', 404)
   const original = await originalId(env, productId)
   const [source, result] = await Promise.all(
     [original, version].map((id) =>
@@ -247,6 +246,7 @@ async function check(request: Request, env: Env, productId: string) {
       {
         role: 'user',
         content: [
+          { type: 'text', text: `Промпт, по которому сделана новая картинка: ${stored.prompt}` },
           { type: 'text', text: 'Исходное фото:' },
           image(source),
           { type: 'text', text: 'Новая картинка:' },
