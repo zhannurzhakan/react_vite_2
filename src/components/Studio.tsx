@@ -2,7 +2,13 @@ import { CheckIcon, DownloadIcon, UploadIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { products, type Product } from '../../shared/catalog'
-import { MAX_PROMPT_LENGTH, type CheckAnswer, type StudioProduct } from '../../shared/studio'
+import {
+  MAX_ATTEMPTS,
+  MAX_PROMPT_LENGTH,
+  type CheckAnswer,
+  type PhotoVersion,
+  type StudioProduct,
+} from '../../shared/studio'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -15,6 +21,7 @@ import { Textarea } from '@/components/ui/textarea'
 import {
   StudioError,
   checkPhoto,
+  fixPrompt,
   generatePhoto,
   loadStudioProduct,
   publishPhoto,
@@ -35,6 +42,14 @@ function drawing(product: Product) {
   return new Blob([markup], { type: 'image/svg+xml' })
 }
 
+/** Одна попытка в цепочке «Создать с проверкой» */
+interface Step {
+  version: PhotoVersion
+  answers?: CheckAnswer[]
+  /** Строка, которую дописали в промпт после этой попытки */
+  added?: string
+}
+
 const message = (caught: unknown) =>
   caught instanceof Error ? caught.message : 'Что-то пошло не так'
 
@@ -49,6 +64,8 @@ export default function Studio() {
   const [notice, setNotice] = useState('')
   // Ответы проверки по id версии; после перезагрузки страницы проверяем заново
   const [checks, setChecks] = useState<Record<string, CheckAnswer[]>>({})
+  const [steps, setSteps] = useState<Step[]>([])
+  const [outcome, setOutcome] = useState('')
   const fileInput = useRef<HTMLInputElement>(null)
   const product = products.find((p) => p.id === productId)!
 
@@ -80,6 +97,8 @@ export default function Studio() {
     setTranslation('')
     setError('')
     setNotice('')
+    setSteps([])
+    setOutcome('')
   }
 
   // Пока идёт действие, товар и кнопки заблокированы: ответ придёт для того же товара
@@ -101,18 +120,65 @@ export default function Studio() {
     setData((old) => old && { ...old, originalUrl })
   }
 
+  /** Перевод и один рисунок; label — подпись на кнопке перед каждым действием */
+  const draw = async (text: string, label: string) => {
+    setBusy(`${label}переводим промпт…`)
+    const { promptEn } = await translatePrompt(password, text)
+    setTranslation(promptEn)
+    setBusy(`${label}создаём фото…`)
+    const version = await generatePhoto(password, productId, text, promptEn)
+    setData((old) => old && { ...old, versions: [...old.versions, version] })
+    return version
+  }
+
+  const prepare = async () => {
+    setTranslation('')
+    if (!data?.originalUrl) await saveOriginal(drawing(product))
+  }
+
   const create = (event: FormEvent) => {
     event.preventDefault()
-    void run('Переводим промпт…', async () => {
-      setTranslation('')
-      const { promptEn } = await translatePrompt(password, prompt)
-      setTranslation(promptEn)
-      setBusy('Создаём фото…')
-      if (!data?.originalUrl) await saveOriginal(drawing(product))
-      const version = await generatePhoto(password, productId, prompt.trim(), promptEn)
-      setData((old) => old && { ...old, versions: [...old.versions, version] })
+    void run('Создаём фото…', async () => {
+      await prepare()
+      await draw(prompt.trim(), '')
     })
   }
+
+  const createChecked = () =>
+    void run('Начинаем…', async () => {
+      setSteps([])
+      setOutcome('')
+      await prepare()
+      let text = prompt.trim()
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        const label = `Попытка ${attempt} из ${MAX_ATTEMPTS}: `
+        const version = await draw(text, label)
+        const update = (change: Partial<Step>) =>
+          setSteps((old) =>
+            old.map((step) => (step.version.id === version.id ? { ...step, ...change } : step)),
+          )
+        setSteps((old) => [...old, { version }])
+
+        setBusy(`${label}проверяем…`)
+        const { answers } = await checkPhoto(password, productId, version.id)
+        update({ answers })
+        setChecks((old) => ({ ...old, [version.id]: answers }))
+
+        const problem = answers.find((item) => item.answer === 'нет')
+        if (!problem) {
+          setOutcome(`Готово с попытки ${attempt}: на все вопросы «да».`)
+          return
+        }
+        if (attempt === MAX_ATTEMPTS) break
+
+        setBusy(`${label}дописываем промпт…`)
+        const { line } = await fixPrompt(password, text, problem.question, problem.why)
+        update({ added: line })
+        // Прежние строки остаются, новая добавляется снизу
+        text = `${text}\n${line}`
+      }
+      setOutcome(`Сделано ${MAX_ATTEMPTS} попытки, но ответы «нет» остались. Выберите лучшую сами.`)
+    })
 
   const check = (version: string) =>
     void run('Проверяем фото…', async () => {
@@ -181,6 +247,15 @@ export default function Studio() {
           {busy && <Spinner />}
           {busy || 'Создать'}
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!!busy || !data || !prompt.trim()}
+          onClick={createChecked}
+        >
+          <CheckIcon />
+          Создать с проверкой
+        </Button>
         {translation && (
           <p className="text-sm text-muted-foreground">
             Перевод для модели: <span lang="en">{translation}</span>
@@ -193,6 +268,46 @@ export default function Studio() {
         <p role="status" className="text-sm">
           {notice}
         </p>
+      )}
+
+      {steps.length > 0 && (
+        <section aria-labelledby="steps" className="grid gap-3">
+          <h2 id="steps" className="text-lg font-semibold">
+            Шаги проверки
+          </h2>
+          <ol className="grid gap-3">
+            {steps.map((step, i) => (
+              <li key={step.version.id} className="grid gap-3 rounded-md border p-3 sm:grid-cols-[14rem_1fr]">
+                <img
+                  src={step.version.url}
+                  alt={`Попытка ${i + 1}`}
+                  className="aspect-square w-full rounded-md object-contain"
+                />
+                <div className="grid content-start gap-2 text-sm break-words">
+                  <h3 className="font-medium">Попытка {i + 1}</h3>
+                  <p className="whitespace-pre-line">{step.version.prompt}</p>
+                  {step.answers ? (
+                    <Answers answers={step.answers} />
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {busy ? 'Проверяем…' : 'Не проверено'}
+                    </p>
+                  )}
+                  {step.added && (
+                    <p>
+                      <strong>Дописано в промпт:</strong> {step.added}
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+          {outcome && (
+            <p role="status" className="text-sm font-medium">
+              {outcome}
+            </p>
+          )}
+        </section>
       )}
 
       {!data ? (
@@ -273,6 +388,22 @@ function Failure({ text }: { text: string }) {
   )
 }
 
+function Answers({ answers }: { answers: CheckAnswer[] }) {
+  return (
+    <ul aria-label="Результат проверки" aria-live="polite" className="grid gap-1 text-sm">
+      {answers.map((item, i) => (
+        <li key={i}>
+          {item.question}{' '}
+          <strong className={item.answer === 'нет' ? 'text-destructive' : undefined}>
+            {item.answer}
+          </strong>
+          . <span className="text-muted-foreground">{item.why}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 interface PhotoProps {
   title: string
   caption: string
@@ -314,25 +445,13 @@ function Photo(props: PhotoProps) {
               props.fallback
             )}
           </div>
-          {props.answers && (
-            <ul aria-label="Результат проверки" aria-live="polite" className="grid gap-1 text-sm">
-              {props.answers.map((item, i) => (
-                <li key={i}>
-                  {item.question}{' '}
-                  <strong className={item.answer === 'нет' ? 'text-destructive' : undefined}>
-                    {item.answer}
-                  </strong>
-                  . <span className="text-muted-foreground">{item.why}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+          {props.answers && <Answers answers={props.answers} />}
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-medium">{props.title}</h2>
             {props.onSite && <Badge>На сайте</Badge>}
           </div>
           <div className="flex-1 text-sm break-words">
-            <p>{props.caption}</p>
+            <p className="whitespace-pre-line">{props.caption}</p>
             {props.translation && (
               <p lang="en" className="text-muted-foreground">
                 {props.translation}

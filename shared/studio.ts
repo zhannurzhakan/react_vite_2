@@ -1,6 +1,12 @@
 // «Фотостудия»: общие для сайта и Worker лимиты и форматы.
 
 export const MAX_PROMPT_LENGTH = 500
+/** «Создать с проверкой»: сколько раз рисовать и какой длины может быть дописанная строка */
+export const MAX_ATTEMPTS = 3
+export const MAX_FIX_LENGTH = 200
+/** Промпт вместе с дописанными строками */
+export const MAX_FULL_PROMPT_LENGTH =
+  MAX_PROMPT_LENGTH + (MAX_ATTEMPTS - 1) * (MAX_FIX_LENGTH + 1)
 /** FLUX.2 принимает входные картинки только меньше 512×512 */
 export const MAX_SOURCE_SIDE = 511
 export const MAX_SOURCE_BYTES = 2 * 1024 * 1024

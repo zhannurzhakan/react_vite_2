@@ -47,5 +47,8 @@ export const generatePhoto = (password: string, id: string, prompt: string, prom
 export const checkPhoto = (password: string, id: string, version: string) =>
   call<{ answers: CheckAnswer[] }>(password, `check/${id}`, json({ version }))
 
+export const fixPrompt = (password: string, prompt: string, question: string, why: string) =>
+  call<{ line: string }>(password, 'fix', json({ prompt, question, why }))
+
 export const publishPhoto = (password: string, id: string, version: string | null) =>
   call<{ current: string | null }>(password, `publish/${id}`, json({ version }))

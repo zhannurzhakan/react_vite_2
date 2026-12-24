@@ -1,7 +1,8 @@
 import { products } from '../shared/catalog'
 import { checkQuestions } from '../shared/check-questions'
 import {
-  MAX_PROMPT_LENGTH,
+  MAX_FIX_LENGTH,
+  MAX_FULL_PROMPT_LENGTH,
   MAX_SOURCE_BYTES,
   MAX_SOURCE_SIDE,
   OUTPUT_SIDE,
@@ -13,6 +14,7 @@ import {
 const IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-4b'
 const TRANSLATE_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 const CHECK_MODEL = '@cf/google/gemma-4-26b-a4b-it'
+const FIX_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 
 // Ключи в KV:
 //   original:<товар>             исходное фото (имя картинки в его метаданных)
@@ -109,12 +111,12 @@ async function readJson(request: Request) {
 function readPrompt(value: unknown) {
   if (typeof value !== 'string') return null
   const prompt = value.trim()
-  return prompt && prompt.length <= MAX_PROMPT_LENGTH ? prompt : null
+  return prompt && prompt.length <= MAX_FULL_PROMPT_LENGTH ? prompt : null
 }
 
 async function translate(request: Request, env: Env) {
   const prompt = readPrompt((await readJson(request)).prompt)
-  if (!prompt) return fail(`Напишите промпт до ${MAX_PROMPT_LENGTH} символов`)
+  if (!prompt) return fail(`Напишите промпт до ${MAX_FULL_PROMPT_LENGTH} символов`)
 
   const output = (await env.AI.run(TRANSLATE_MODEL, {
     messages: [
@@ -141,7 +143,7 @@ async function generate(request: Request, env: Env, productId: string) {
   const prompt = readPrompt(body.prompt)
   // Перевод чуть длиннее оригинала, поэтому запас
   const promptEn =
-    typeof body.promptEn === 'string' ? body.promptEn.trim().slice(0, MAX_PROMPT_LENGTH * 3) : ''
+    typeof body.promptEn === 'string' ? body.promptEn.trim().slice(0, MAX_FULL_PROMPT_LENGTH * 3) : ''
   if (!prompt || !promptEn) return fail('Некорректный запрос')
 
   const original = await originalId(env, productId)
@@ -269,6 +271,42 @@ async function check(request: Request, env: Env, productId: string) {
   return Response.json({ answers })
 }
 
+/** Одна новая строка промпта про проблему, которую нашла проверка. */
+async function fix(request: Request, env: Env) {
+  const body = await readJson(request)
+  const prompt = readPrompt(body.prompt)
+  const { question, why } = body
+  if (!prompt || typeof question !== 'string' || typeof why !== 'string') {
+    return fail('Некорректный запрос')
+  }
+
+  const output = (await env.AI.run(FIX_MODEL, {
+    messages: [
+      {
+        role: 'system',
+        content:
+          'Ты улучшаешь промпт для модели, которая делает фото товара из исходной картинки. Проверка нашла проблему. Напиши ОДНУ новую строку промпта по-русски, которая её исправит. Строка описывает, как картинка должна выглядеть ПОСЛЕ исправления, а не саму проблему: никогда не пиши, что ошибочная вещь есть на картинке. Для лишнего предмета пиши, что на его месте пусто, например: «На столе только товар, вокруг него чистая свободная поверхность». Не повторяй и не отменяй прежние строки. Не длиннее 150 символов. Ответь только этой строкой.',
+      },
+      {
+        role: 'user',
+        content: `Прежний промпт:\n${prompt}\n\nВопрос проверки: ${question.slice(0, 200)}\nОтвет «нет»: ${why.slice(0, 500)}`,
+      },
+    ],
+    temperature: 0.2,
+    max_tokens: 200,
+    chat_template_kwargs: { enable_thinking: false },
+  } as never)) as { choices?: { message?: { content?: unknown } }[] }
+
+  const content = output.choices?.[0]?.message?.content
+  // Ровно одна строка, даже если модель написала больше
+  const line =
+    typeof content === 'string'
+      ? (content.trim().split('\n')[0] ?? '').trim().slice(0, MAX_FIX_LENGTH)
+      : ''
+  if (!line) return fail('Модель не придумала, что дописать. Попробуйте ещё раз', 502)
+  return Response.json({ line })
+}
+
 /** «Заменить на сайте»: id версии, 'original' или null — вернуть рисунок. */
 async function publish(request: Request, env: Env, productId: string) {
   const { version } = await readJson(request)
@@ -298,6 +336,7 @@ export async function handleStudio(request: Request, env: Env) {
 
   try {
     if (action === 'translate' && method === 'POST') return await translate(request, env)
+    if (action === 'fix' && method === 'POST') return await fix(request, env)
     if (!productId || !isProduct(productId)) return fail('Не найдено', 404)
     if (action === 'products' && method === 'GET') {
       return Response.json(await readProduct(env, productId))
