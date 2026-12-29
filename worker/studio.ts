@@ -1,15 +1,19 @@
 import { products } from '../shared/catalog'
 import { checkQuestions } from '../shared/check-questions'
 import {
+  BRANCH_VARIANTS,
+  MAX_BALLOT_IMAGE,
   MAX_FIX_LENGTH,
   MAX_FULL_PROMPT_LENGTH,
   MAX_PROMPT_LENGTH,
   MAX_SOURCE_BYTES,
   MAX_SOURCE_SIDE,
   OUTPUT_SIDE,
+  VOTERS,
   type CheckAnswer,
   type PhotoVersion,
   type StudioProduct,
+  type Vote,
 } from '../shared/studio'
 
 const IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-4b'
@@ -448,6 +452,101 @@ function readRevision(content: unknown) {
   }
 }
 
+const isImageUrl = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length <= MAX_BALLOT_IMAGE &&
+  /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+=*$/.test(value)
+
+/** Номер и фразу достаём из ответа, даже если модель добавила что-то вокруг JSON. */
+function readVote(output: unknown, count: number) {
+  const { choices, response } = Object(output) as {
+    choices?: { message?: { content?: unknown } }[]
+    response?: unknown
+  }
+  const content = choices?.[0]?.message?.content ?? response
+  const text = typeof content === 'string' ? content : JSON.stringify(content ?? '')
+  const winner = Number(/"?winner"?\s*[:=]\s*"?\s*(?:№|#)?\s*(\d+)/i.exec(text)?.[1])
+  if (!Number.isInteger(winner) || winner < 1 || winner > count) return null
+  const reason = /"reason"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1] ?? ''
+  return { winner, reason: clip(reason.replace(/\\(["\\/])/g, '$1').replace(/\\n/g, ' ').trim(), 300) }
+}
+
+/** «Турнир»: три модели смотрят все варианты и каждая выбирает лучший. */
+async function vote(request: Request, env: Env, productId: string) {
+  const body = await readJson(request)
+  const prompt = readPrompt(body.prompt)
+  const { original, sheet, candidates } = body
+  if (
+    !prompt ||
+    !isImageUrl(original) ||
+    !isImageUrl(sheet) ||
+    !Array.isArray(candidates) ||
+    candidates.length < 2 ||
+    candidates.length > 2 * BRANCH_VARIANTS ||
+    !candidates.every(isImageUrl)
+  ) {
+    return fail('Некорректный запрос')
+  }
+  const count = candidates.length
+  const text = (value: string) => ({ type: 'text', text: value })
+  const image = (url: string) => ({ type: 'image_url', image_url: { url } })
+
+  const task =
+    `You are on a jury choosing the best product photo for an online shop.\n` +
+    `Product: ${describe(productId)}\nThe shop owner asked for: ${prompt}\n`
+  const rules =
+    `Pick exactly one winner from 1 to ${count}: the photo that shows the same product as the reference ` +
+    `(same colours and details), does what the owner asked and would make a buyer want it. ` +
+    `Explain in one sentence in Russian what makes it better than the others. ` +
+    `Reply with JSON only: {"winner": <number>, "reason": "<sentence>"}`
+
+  // Без системного сообщения: часть моделей не принимает его вместе с картинкой
+  const separate = [
+    text(`${task}Reference picture of the product:`),
+    image(original),
+    ...candidates.flatMap((url, i) => [text(`Photo ${i + 1}:`), image(url)]),
+    text(rules),
+  ]
+  const together = [
+    text(
+      `${task}The picture is one sheet: the cell marked REFERENCE shows the product, ` +
+        `the cells with numbers 1 to ${count} are the photos.\n${rules}`,
+    ),
+    image(sheet),
+  ]
+
+  const ask = async (model: string, content: unknown[]): Promise<Vote> => {
+    let reason = 'Ответила непонятно'
+    // Две попытки: модель иногда отвечает не с первого раза
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const output = await env.AI.run(model as never, {
+          messages: [{ role: 'user', content }],
+          temperature: 0,
+          max_tokens: 500,
+          // Только для gemma: без размышлений ответ приходит сразу
+          ...(model.includes('gemma') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+        } as never)
+        const picked = readVote(output, count)
+        if (picked) return { model, ...picked }
+      } catch (caught) {
+        console.error('Фотостудия: модель не проголосовала', model, caught)
+        // Лицензию за владельца не принимаем: только говорим, что она нужна
+        if (/5016|Model Agreement/i.test(String(caught))) {
+          return { model, winner: null, reason: 'Нужно принять лицензию Meta, она ещё не принята' }
+        }
+        reason = 'Модель не ответила'
+      }
+    }
+    return { model, winner: null, reason }
+  }
+
+  const votes = await Promise.all(
+    VOTERS.map((voter) => ask(voter.model, voter.sheet ? together : separate)),
+  )
+  return Response.json({ votes })
+}
+
 /** «Заменить на сайте»: id версии, 'original' или null — вернуть рисунок. */
 async function publish(request: Request, env: Env, productId: string) {
   const { version } = await readJson(request)
@@ -483,6 +582,7 @@ export async function handleStudio(request: Request, env: Env) {
     if (action === 'fix' && method === 'POST') return await fix(request, env, productId)
     if (action === 'improve' && method === 'POST') return await improve(request, env, productId)
     if (action === 'revise' && method === 'POST') return await revise(request, env, productId)
+    if (action === 'vote' && method === 'POST') return await vote(request, env, productId)
     if (action === 'products' && method === 'GET') {
       return Response.json(await readProduct(env, productId))
     }

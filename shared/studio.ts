@@ -36,6 +36,23 @@ export interface CheckAnswer {
   why: string
 }
 
+/** Кто голосует в «Турнире». sheet — модель берёт одну картинку, ей даём общий лист */
+export const VOTERS = [
+  { model: '@cf/google/gemma-4-26b-a4b-it', sheet: false },
+  { model: '@cf/meta/llama-4-scout-17b-16e-instruct', sheet: false },
+  { model: '@cf/meta/llama-3.2-11b-vision-instruct', sheet: true },
+]
+/** Уменьшенная картинка или лист для голосования строкой data: — не длиннее */
+export const MAX_BALLOT_IMAGE = 1_500_000
+
+export interface Vote {
+  model: string
+  /** Номер картинки, начиная с 1; null, если модель не проголосовала */
+  winner: number | null
+  /** Почему она: одна фраза, а без голоса — что случилось */
+  reason: string
+}
+
 export interface StudioProduct {
   /** Исходное фото; null, пока его нет и показывается рисунок */
   originalUrl: string | null

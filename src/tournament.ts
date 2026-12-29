@@ -2,7 +2,12 @@
 // Б — промпт, который ИИ поправил до генерации. В каждой ветке ИИ дважды
 // смотрит на картинку, называет, что не так, и дописывает строку.
 
-import { BRANCH_VARIANTS, type CheckAnswer, type PhotoVersion } from '../shared/studio'
+import {
+  BRANCH_VARIANTS,
+  type CheckAnswer,
+  type PhotoVersion,
+  type Vote,
+} from '../shared/studio'
 
 export interface Variant {
   version: PhotoVersion
@@ -90,4 +95,29 @@ export function bestVariants(branches: Branch[]) {
     .flatMap((v) => (v.answers ? [{ id: v.version.id, yes: yesCount(v.answers) }] : []))
   const top = Math.max(0, ...checked.map((item) => item.yes))
   return { top, ids: checked.filter((item) => item.yes === top).map((item) => item.id) }
+}
+
+/** Голосование трёх моделей после обеих веток. */
+export interface Voting {
+  /** Версии в порядке номеров: сначала ветка А, потом Б */
+  ids: string[]
+  /** Лист с номерами, который получает модель с одной картинкой */
+  sheet?: string
+  votes?: Vote[]
+  error?: string
+}
+
+/** Счёт голосов по номерам. При равенстве решает число «да» в проверке. */
+export function tally(votes: Vote[], variants: Variant[]) {
+  const counts = new Map<number, number>()
+  for (const { winner } of votes) {
+    if (winner) counts.set(winner, (counts.get(winner) ?? 0) + 1)
+  }
+  const score = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])
+  const top = score[0]?.[1] ?? 0
+  const leaders = score.filter(([, count]) => count === top).map(([number]) => number)
+  const yes = (number: number) => yesCount(variants[number - 1]?.answers ?? [])
+  const best = Math.max(0, ...leaders.map(yes))
+  const winners = leaders.filter((number) => yes(number) === best)
+  return { score, winners, byCheck: winners.length < leaders.length }
 }

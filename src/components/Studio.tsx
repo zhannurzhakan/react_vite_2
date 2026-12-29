@@ -29,9 +29,11 @@ import {
   revisePhoto,
   translatePrompt,
   uploadOriginal,
+  votePhotos,
 } from '../studioApi'
 import { toSquarePng } from '../toPng'
-import { playBranch, type Branch, type TournamentSteps } from '../tournament'
+import { prepareBallot } from '../voteImages'
+import { playBranch, type Branch, type TournamentSteps, type Voting } from '../tournament'
 import { Answers } from './Answers'
 import { ToyArt } from './ToyArt'
 import { Tournament } from './Tournament'
@@ -72,6 +74,7 @@ export default function Studio() {
   const [steps, setSteps] = useState<Step[]>([])
   const [outcome, setOutcome] = useState('')
   const [branches, setBranches] = useState<Branch[]>([])
+  const [voting, setVoting] = useState<Voting | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const product = products.find((p) => p.id === productId)!
 
@@ -106,6 +109,7 @@ export default function Studio() {
     setSteps([])
     setOutcome('')
     setBranches([])
+    setVoting(null)
   }
 
   // Пока идёт действие, товар и кнопки заблокированы: ответ придёт для того же товара
@@ -125,6 +129,7 @@ export default function Studio() {
   const saveOriginal = async (source: Blob) => {
     const { originalUrl } = await uploadOriginal(password, productId, await toSquarePng(source))
     setData((old) => old && { ...old, originalUrl })
+    return originalUrl
   }
 
   /**
@@ -141,9 +146,10 @@ export default function Studio() {
     return version
   }
 
+  /** Перед созданием: исходное фото должно быть на сервере; возвращает его адрес */
   const prepare = async () => {
     setTranslation('')
-    if (!data?.originalUrl) await saveOriginal(drawing(product))
+    return data?.originalUrl ?? (await saveOriginal(drawing(product)))
   }
 
   const create = (event: FormEvent) => {
@@ -159,6 +165,7 @@ export default function Studio() {
       setSteps([])
       setOutcome('')
       setBranches([])
+      setVoting(null)
       await prepare()
       const basePrompt = prompt.trim()
       let text = basePrompt
@@ -192,14 +199,39 @@ export default function Studio() {
       setOutcome(`Сделано ${MAX_ATTEMPTS} попытки, но ответы «нет» остались. Выберите лучшую сами.`)
     })
 
+  /** Три модели голосуют за лучший из всех вариантов обеих веток */
+  const vote = async (finished: Branch[], originalUrl: string, basePrompt: string) => {
+    const variants = finished.flatMap((branch) => branch.variants)
+    if (variants.length < 2) return
+    setBusy('Три модели голосуют…')
+    const ids = variants.map((variant) => variant.version.id)
+    setVoting({ ids })
+    try {
+      const ballot = await prepareBallot(originalUrl, variants.map((variant) => variant.version.url))
+      setVoting({ ids, sheet: ballot.sheet })
+      const { votes } = await votePhotos(password, productId, { prompt: basePrompt, ...ballot })
+      setVoting({ ids, sheet: ballot.sheet, votes })
+    } catch (caught) {
+      setVoting({ ids, error: message(caught) })
+      throw caught
+    }
+  }
+
   const startTournament = () =>
     void run('Турнир идёт…', async () => {
       const basePrompt = prompt.trim()
       const sides = [false, true]
       setSteps([])
       setOutcome('')
-      setBranches(sides.map((improved) => ({ improved, variants: [], status: 'Готовимся…', error: '' })))
-      await prepare()
+      setVoting(null)
+      const latest: Branch[] = sides.map((improved) => ({
+        improved,
+        variants: [],
+        status: 'Готовимся…',
+        error: '',
+      }))
+      setBranches([...latest])
+      const originalUrl = await prepare()
 
       const actions: TournamentSteps = {
         improve: async (text) => (await improvePrompt(password, productId, text)).prompt,
@@ -219,11 +251,14 @@ export default function Studio() {
       // Ветки идут одновременно; если одна остановилась, другая всё равно доходит до конца
       const results = await Promise.allSettled(
         sides.map((improved, i) =>
-          playBranch(actions, basePrompt, improved, (branch) =>
-            setBranches((old) => old.map((item, j) => (j === i ? branch : item))),
-          ),
+          playBranch(actions, basePrompt, improved, (branch) => {
+            latest[i] = branch
+            setBranches([...latest])
+          }),
         ),
       )
+      // Голосуем за то, что получилось, даже если одна ветка остановилась
+      await vote(latest, originalUrl, basePrompt)
       const failed = results.find((result) => result.status === 'rejected')
       if (failed) throw failed.reason
     })
@@ -370,6 +405,7 @@ export default function Studio() {
       {branches.length > 0 && (
         <Tournament
           branches={branches}
+          voting={voting}
           versionNumber={(id) => (data?.versions.findIndex((v) => v.id === id) ?? -1) + 1}
           running={!!busy && branches.some((branch) => branch.status)}
         />
@@ -401,7 +437,9 @@ export default function Studio() {
               onChange={(event) => {
                 const file = event.target.files?.[0]
                 event.target.value = ''
-                if (file) void run('Загружаем фото…', () => saveOriginal(file))
+                if (file) void run('Загружаем фото…', async () => {
+                  await saveOriginal(file)
+                })
               }}
             />
           </Photo>

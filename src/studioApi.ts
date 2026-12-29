@@ -1,4 +1,4 @@
-import type { CheckAnswer, PhotoVersion, StudioProduct } from '../shared/studio'
+import type { CheckAnswer, PhotoVersion, StudioProduct, Vote } from '../shared/studio'
 
 export class StudioError extends Error {
   status: number
@@ -69,6 +69,17 @@ export const revisePhoto = (
   version: string,
   problems: CheckAnswer[],
 ) => call<{ problem: string; line: string }>(password, `revise/${id}`, json({ version, problems }))
+
+/** Картинки для голосования: уже уменьшенные, строками data: */
+export interface Ballot {
+  prompt: string
+  original: string
+  sheet: string
+  candidates: string[]
+}
+
+export const votePhotos = (password: string, id: string, ballot: Ballot) =>
+  call<{ votes: Vote[] }>(password, `vote/${id}`, json(ballot))
 
 export const publishPhoto = (password: string, id: string, version: string | null) =>
   call<{ current: string | null }>(password, `publish/${id}`, json({ version }))
