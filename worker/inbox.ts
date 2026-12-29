@@ -21,7 +21,9 @@ const SORT_PROMPT = `Ты разбираешь входящее сообщени
 ${RULES}
 
 Верни только JSON без пояснений:
-{"topic": "тема в 2–4 словах", "urgency": "высокая" | "средняя" | "низкая", "human": true | false, "reason": "одно короткое предложение"}
+{"topic": "тема в 2–4 словах", "urgency": "высокая" | "средняя" | "низкая", "questions": [{"text": "вопрос клиента", "answered": true | false}], "human": true | false, "reason": "одно короткое предложение"}
+
+questions: каждый вопрос и просьба клиента отдельно; если в одном предложении спрашивают о двух вещах, это два элемента. answered = true, только если в правилах есть прямой ответ именно на это.
 
 urgency: высокая — жалоба, возврат, проблема с заказом, клиент ждёт; средняя — хочет купить; низкая — общий вопрос.
 
@@ -120,11 +122,15 @@ async function sortMessage(ask: Ask, message: string) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const json = readJson(await ask('тема', SORT_PROMPT, message))
     if (!json || typeof json.human !== 'boolean') continue
+    // Хоть один вопрос без ответа — зовём человека, что бы модель ни решила в human
+    const unanswered = (Array.isArray(json.questions) ? json.questions : []).some(
+      (question) => (question as { answered?: unknown } | null)?.answered === false,
+    )
     return {
       topic: typeof json.topic === 'string' ? json.topic.slice(0, 80) : 'Не определена',
       urgency: URGENCIES.includes(json.urgency as Urgency) ? (json.urgency as Urgency) : 'средняя',
-      human: json.human,
-      reason: typeof json.reason === 'string' ? json.reason.slice(0, 200) : '',
+      human: json.human || unanswered,
+      reason: json.human && typeof json.reason === 'string' ? json.reason.slice(0, 200) : '',
     }
   }
   return {
@@ -172,7 +178,7 @@ async function checkAnswer(ask: Ask, message: string, answer: string) {
 
 // Модель всё-таки «не знает»: ответа в правилах нет, повторять незачем
 const NO_ANSWER =
-  /NEEDS_HUMAN|уточн(?:им|ю(?![а-яё])|ить у)|свяж[еу]|перезвон|нужен человек|не указан|нет (?:информации|сведений|данных)|не (?:знаем|знаю)(?![а-яё])|неизвестн/i
+  /NEEDS_HUMAN|уточн(?:им|ю(?![а-яё])|ить у)|свяж[еу]|перезвон|нужен человек|не указан|нет (?:информации|сведений|данных)|(?:информаци[яи]|сведений|данных) (?:\S+ )?нет|не (?:знаем|знаю)(?![а-яё])|неизвестн/i
 
 async function sortAndAnswer(ask: Ask, message: string): Promise<InboxResult> {
   const { topic, urgency, human, reason } = await sortMessage(ask, message)
