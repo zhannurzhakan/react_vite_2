@@ -36,7 +36,7 @@ ${RULES}
 
 Факты бери ТОЛЬКО из правил. Не добавляй от себя цены, сроки, услуги, товары, адреса, акции и обещания. Не пиши «уточним», «свяжемся», «перезвоним».
 Если клиент просит то, что мы не обещаем, вежливо и прямо скажи, что этого не обещаем.
-Если по правилам ответить нельзя, верни ровно NEEDS_HUMAN.
+Если в правилах нет ответа на вопрос или хотя бы на одну его часть, верни ровно NEEDS_HUMAN. Не пиши, что чего-то не знаете или что это не указано.
 Ответ: 1–3 коротких предложения, на «вы», по-русски, простым текстом без markdown.`
 
 const CHECK_PROMPT = `Ты строгий проверяющий. Проверь ответ магазина клиенту.
@@ -46,8 +46,11 @@ ${RULES}
 Не считается лишним: приветствие, вежливые слова, повтор слов клиента без согласия с ними, отказ обещать то, что указано в «Чего не обещаем».
 Верни только JSON без пояснений: {"extra": ["лишняя фраза из ответа"]}. Если лишнего нет: {"extra": []}.`
 
-/** Дольше этого один ответ модели не ждём: обычно он приходит за несколько секунд */
-const MODEL_TIMEOUT_MS = 20_000
+/**
+ * Сколько ждём ответ модели в каждой из двух попыток. Обычно он приходит за пару секунд,
+ * поэтому зависший запрос бросаем быстро, а повтору даём время на медленный ответ.
+ */
+const MODEL_TIMEOUTS_MS = [8_000, 20_000]
 
 type Step = 'тема' | 'ответ' | 'проверка'
 type Ask = (step: Step, system: string, user: string, temperature?: number) => Promise<string>
@@ -55,8 +58,8 @@ type Ask = (step: Step, system: string, user: string, temperature?: number) => P
 class ModelTimeout extends Error {}
 
 /** Один запрос к модели не дольше предела: зависший отменяем */
-async function runModel(env: Env, input: unknown) {
-  const signal = AbortSignal.timeout(MODEL_TIMEOUT_MS)
+async function runModel(env: Env, input: unknown, limitMs: number) {
+  const signal = AbortSignal.timeout(limitMs)
   const expired = new Promise<never>((_, reject) => {
     signal.addEventListener('abort', () => reject(new ModelTimeout()), { once: true })
   })
@@ -89,7 +92,7 @@ function modelFor(env: Env, id: string): Ask {
           JSON.stringify({ inbox: 'step', id, step, attempt, ms: Date.now() - startedAt, outcome }),
         )
       try {
-        const output = (await runModel(env, input)) as {
+        const output = (await runModel(env, input, MODEL_TIMEOUTS_MS[attempt - 1])) as {
           choices?: { message?: { content?: unknown } }[]
         }
         log('ok')
@@ -97,7 +100,7 @@ function modelFor(env: Env, id: string): Ask {
         return typeof content === 'string' ? content.trim() : ''
       } catch (caught) {
         log(caught instanceof ModelTimeout ? 'timeout' : 'error')
-        if (attempt === 2) throw caught
+        if (attempt === MODEL_TIMEOUTS_MS.length) throw caught
       }
     }
   }
@@ -168,7 +171,8 @@ async function checkAnswer(ask: Ask, message: string, answer: string) {
 }
 
 // Модель всё-таки «не знает»: ответа в правилах нет, повторять незачем
-const NO_ANSWER = /NEEDS_HUMAN|уточн(?:им|ю(?![а-яё])|ить у)|свяж[еу]|перезвон|нужен человек/i
+const NO_ANSWER =
+  /NEEDS_HUMAN|уточн(?:им|ю(?![а-яё])|ить у)|свяж[еу]|перезвон|нужен человек|не указан|нет (?:информации|сведений|данных)|не (?:знаем|знаю)(?![а-яё])|неизвестн/i
 
 async function sortAndAnswer(ask: Ask, message: string): Promise<InboxResult> {
   const { topic, urgency, human, reason } = await sortMessage(ask, message)
