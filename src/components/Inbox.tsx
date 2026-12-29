@@ -16,6 +16,8 @@ const AT_ONCE = 3
 
 interface Item {
   message: string
+  /** Уже отправлено на разбор, а не ждёт очереди */
+  started?: boolean
   result?: InboxResult
   error?: string
 }
@@ -89,7 +91,7 @@ function Path({ result }: { result: InboxResult }) {
 }
 
 function MessageCard({ item }: { item: Item }) {
-  const { message, result, error } = item
+  const { message, started, result, error } = item
   return (
     <Card size="sm">
       <CardContent className="break-words">
@@ -99,6 +101,8 @@ function MessageCard({ item }: { item: Item }) {
           <p role="alert" className="text-destructive">
             {error}
           </p>
+        ) : !result && !started ? (
+          <p className="text-muted-foreground">В очереди</p>
         ) : !result ? (
           <p className="flex items-center gap-2 text-muted-foreground">
             <Spinner aria-hidden /> Разбираю…
@@ -157,6 +161,7 @@ export default function Inbox() {
     const worker = async () => {
       while (next < messages.length) {
         const index = next++
+        finish(index, { started: true })
         try {
           finish(index, { result: await sortMessage(messages[index]) })
         } catch (caught) {
