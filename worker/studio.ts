@@ -3,6 +3,7 @@ import { checkQuestions } from '../shared/check-questions'
 import {
   MAX_FIX_LENGTH,
   MAX_FULL_PROMPT_LENGTH,
+  MAX_PROMPT_LENGTH,
   MAX_SOURCE_BYTES,
   MAX_SOURCE_SIDE,
   OUTPUT_SIDE,
@@ -22,6 +23,10 @@ const FIX_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 //   version:<товар>:<картинка>   промпт и перевод версии
 //   current:<товар>              какая картинка стоит на сайте
 type Stored = Omit<PhotoVersion, 'url'>
+
+// Каким должно быть дописанное в промпт: и после проверки, и в «Турнире»
+const LINE_RULES =
+  'Строка описывает, как картинка должна выглядеть ПОСЛЕ исправления, а не саму проблему: никогда не пиши, что ошибочная вещь есть на картинке. Для лишнего предмета пиши, что на его месте пусто, например: «На столе только товар, вокруг него чистая свободная поверхность». Не повторяй и не отменяй прежние строки. Не ссылайся на исходное фото и не пиши «как на фото»: цвет, форму и узор называй словами. Если строка с тем же смыслом уже есть, реши проблему другими словами. Если проблема в размере, называй настоящий размер сравнением (например, помещается на ладони); товар не должен парить в воздухе. Не длиннее 150 символов.'
 
 // Общее правило для любого товара: дописывается к каждому переводу для модели картинок
 const ONLY_PRODUCT_RULE =
@@ -233,10 +238,8 @@ function readAnswers(content: unknown): CheckAnswer[] | null {
   }
 }
 
-/** «Проверить»: модель сравнивает новую картинку с исходным фото. */
-async function check(request: Request, env: Env, productId: string) {
-  const product = products.find((p) => p.id === productId)!
-  const { version } = await readJson(request)
+/** Версия вместе с исходным фото и готовой картинкой — или ответ с ошибкой. */
+async function loadVersion(env: Env, productId: string, version: unknown) {
   if (typeof version !== 'string' || !/^[\w-]{1,64}$/.test(version)) {
     return fail('Некорректный запрос')
   }
@@ -249,11 +252,21 @@ async function check(request: Request, env: Env, productId: string) {
     ),
   )
   if (!source || !result) return fail('Картинка ещё не сохранилась. Повторите через минуту', 409)
+  return { stored, source, result }
+}
 
-  const image = (bytes: ArrayBuffer) => ({
-    type: 'image_url',
-    image_url: { url: dataUrl(new Uint8Array(bytes)) },
-  })
+const imagePart = (bytes: ArrayBuffer) => ({
+  type: 'image_url',
+  image_url: { url: dataUrl(new Uint8Array(bytes)) },
+})
+
+/** «Проверить»: модель сравнивает новую картинку с исходным фото. */
+async function check(request: Request, env: Env, productId: string) {
+  const product = products.find((p) => p.id === productId)!
+  const loaded = await loadVersion(env, productId, (await readJson(request)).version)
+  if (loaded instanceof Response) return loaded
+  const { stored, source, result } = loaded
+
   const output = (await env.AI.run(CHECK_MODEL, {
     messages: [
       {
@@ -272,9 +285,9 @@ async function check(request: Request, env: Env, productId: string) {
           { type: 'text', text: `Название товара: ${product.name} (${product.description})` },
           { type: 'text', text: `Промпт владельца: ${stored.basePrompt ?? stored.prompt}` },
           { type: 'text', text: 'Исходное фото:' },
-          image(source),
+          imagePart(source),
           { type: 'text', text: 'Новая картинка:' },
-          image(result),
+          imagePart(result),
           {
             type: 'text',
             text: `Вопросы:\n${checkQuestions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`,
@@ -307,7 +320,8 @@ async function fix(request: Request, env: Env, productId: string) {
       {
         role: 'system',
         content:
-          'Ты улучшаешь промпт для модели, которая делает фото товара из исходной картинки. Проверка нашла проблему. Напиши ОДНУ новую строку промпта по-русски, которая её исправит. Строка описывает, как картинка должна выглядеть ПОСЛЕ исправления, а не саму проблему: никогда не пиши, что ошибочная вещь есть на картинке. Для лишнего предмета пиши, что на его месте пусто, например: «На столе только товар, вокруг него чистая свободная поверхность». Не повторяй и не отменяй прежние строки. Не ссылайся на исходное фото и не пиши «как на фото»: цвет, форму и узор называй словами. Если строка с тем же смыслом уже есть, реши проблему другими словами. Если проблема в размере, называй настоящий размер сравнением (например, помещается на ладони); товар не должен парить в воздухе. Не длиннее 150 символов. Ответь только этой строкой.',
+          'Ты улучшаешь промпт для модели, которая делает фото товара из исходной картинки. Проверка нашла проблему. Напиши ОДНУ новую строку промпта по-русски, которая её исправит. ' +
+          `${LINE_RULES} Ответь только этой строкой.`,
       },
       {
         role: 'user',
@@ -323,10 +337,115 @@ async function fix(request: Request, env: Env, productId: string) {
   // Ровно одна строка, даже если модель написала больше
   const line =
     typeof content === 'string'
-      ? (content.trim().split('\n')[0] ?? '').trim().slice(0, MAX_FIX_LENGTH)
+      ? clip((content.trim().split('\n')[0] ?? '').trim(), MAX_FIX_LENGTH)
       : ''
   if (!line) return fail('Модель не придумала, что дописать. Попробуйте ещё раз', 502)
   return Response.json({ line })
+}
+
+/** Укладываем ответ модели в лимит, не обрывая на полуслове. */
+function clip(text: string, max: number) {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  const sentence = cut.lastIndexOf('.')
+  if (sentence > max / 2) return cut.slice(0, sentence + 1)
+  return cut.slice(0, cut.lastIndexOf(' ') + 1 || max).trim()
+}
+
+/** «Турнир», ветка Б: модель правит промпт владельца ещё до генерации. */
+async function improve(request: Request, env: Env, productId: string) {
+  const prompt = readPrompt((await readJson(request)).prompt)
+  if (!prompt) return fail(`Напишите промпт до ${MAX_PROMPT_LENGTH} символов`)
+
+  const output = (await env.AI.run(FIX_MODEL, {
+    messages: [
+      {
+        role: 'system',
+        content:
+          'Владелец магазина написал промпт для фото товара. Улучши его ДО генерации и верни новый промпт целиком, по-русски. Сохрани все требования владельца: предметы, их количество, расположение, обстановку, людей. Не меняй количество предметов и не добавляй новых предметов и людей, кроме опоры, на которой товар держится. Несколько экземпляров товара всегда одинаковые и одного размера. Добавь то, чего не хватает хорошему фото товара: как товар стоит или висит, крупный план, свет, контраст с фоном, настоящий размер сравнением, материал и поверхность из описания. Пиши утвердительными предложениями и не ссылайся на исходное фото. Не больше четырёх коротких предложений, всего не длиннее 350 символов. Ответь только текстом промпта.',
+      },
+      { role: 'user', content: `Товар: ${describe(productId)}\nПромпт владельца: ${prompt}` },
+    ],
+    temperature: 0.4,
+    max_tokens: 500,
+    chat_template_kwargs: { enable_thinking: false },
+  } as never)) as { choices?: { message?: { content?: unknown } }[] }
+
+  const content = output.choices?.[0]?.message?.content
+  const improved = typeof content === 'string' ? clip(content.trim(), MAX_PROMPT_LENGTH) : ''
+  if (!improved) return fail('Не получилось поправить промпт. Попробуйте ещё раз', 502)
+  return Response.json({ prompt: improved })
+}
+
+/** Ответы «нет», которые прислала страница: берём только то, что нужно модели. */
+function readProblems(value: unknown) {
+  if (!Array.isArray(value)) return []
+  return value.slice(0, checkQuestions.length).flatMap((item) => {
+    const { question, why } = Object(item) as Record<string, unknown>
+    return typeof question === 'string' && typeof why === 'string'
+      ? [`${question.slice(0, 200)} — нет: ${why.slice(0, 300)}`]
+      : []
+  })
+}
+
+/** «Турнир»: модель смотрит на картинку, называет, что не так, и пишет строку в промпт. */
+async function revise(request: Request, env: Env, productId: string) {
+  const body = await readJson(request)
+  const loaded = await loadVersion(env, productId, body.version)
+  if (loaded instanceof Response) return loaded
+  const { stored, source, result } = loaded
+  const problems = readProblems(body.problems)
+
+  const output = (await env.AI.run(FIX_MODEL, {
+    messages: [
+      {
+        role: 'system',
+        content:
+          'Ты улучшаешь фото товара для интернет-магазина. Первая картинка — исходное фото товара (это может быть простой рисунок), вторая — сделанная по промпту. Посмотри на вторую глазами придирчивого покупателя и назови ОДНУ самую заметную проблему: товар не такой, как в описании (цвет, форма, узор, материал, зеркальная или матовая поверхность), не выполнено пожелание владельца, неправдоподобный размер, что-то парит, есть лишние предметы, товар плохо виден или сливается с фоном. Если проверка уже нашла проблему, начни с неё. Если грубых ошибок нет, назови, что сделает фото заметно лучше. Затем напиши ОДНУ новую строку промпта по-русски, которая это исправит. ' +
+          `${LINE_RULES} Отвечай только JSON вида {"problem":"...","line":"..."}.`,
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: `Товар: ${describe(productId)}` },
+          { type: 'text', text: `Промпт владельца: ${stored.basePrompt ?? stored.prompt}` },
+          { type: 'text', text: `Промпт этой картинки:\n${stored.prompt}` },
+          { type: 'text', text: 'Исходное фото:' },
+          imagePart(source),
+          { type: 'text', text: 'Новая картинка:' },
+          imagePart(result),
+          {
+            type: 'text',
+            text: problems.length
+              ? `Проверка нашла:\n${problems.join('\n')}`
+              : 'Проверка ответила «да» на все вопросы.',
+          },
+        ],
+      },
+    ],
+    temperature: 0.2,
+    max_tokens: 400,
+    chat_template_kwargs: { enable_thinking: false },
+    response_format: { type: 'json_object' },
+  } as never)) as { choices?: { message?: { content?: unknown } }[] }
+
+  const revision = readRevision(output.choices?.[0]?.message?.content)
+  if (!revision) return fail('Модель не придумала, что дописать. Попробуйте ещё раз', 502)
+  return Response.json(revision)
+}
+
+function readRevision(content: unknown) {
+  if (typeof content !== 'string') return null
+  try {
+    const json = content.slice(content.indexOf('{'), content.lastIndexOf('}') + 1)
+    const { problem, line } = JSON.parse(json) as { problem?: unknown; line?: unknown }
+    if (typeof problem !== 'string' || typeof line !== 'string') return null
+    // Ровно одна строка: перенос внутри сломал бы счёт длины промпта
+    const single = clip(line.replace(/\s+/g, ' ').trim(), MAX_FIX_LENGTH)
+    return single ? { problem: problem.trim().slice(0, 300), line: single } : null
+  } catch {
+    return null
+  }
 }
 
 /** «Заменить на сайте»: id версии, 'original' или null — вернуть рисунок. */
@@ -362,6 +481,8 @@ export async function handleStudio(request: Request, env: Env) {
       return await translate(request, env, productId)
     }
     if (action === 'fix' && method === 'POST') return await fix(request, env, productId)
+    if (action === 'improve' && method === 'POST') return await improve(request, env, productId)
+    if (action === 'revise' && method === 'POST') return await revise(request, env, productId)
     if (action === 'products' && method === 'GET') {
       return Response.json(await readProduct(env, productId))
     }

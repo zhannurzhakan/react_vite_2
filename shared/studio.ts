@@ -4,6 +4,8 @@ export const MAX_PROMPT_LENGTH = 500
 /** «Создать с проверкой»: сколько раз рисовать и какой длины может быть дописанная строка */
 export const MAX_ATTEMPTS = 3
 export const MAX_FIX_LENGTH = 200
+/** «Турнир»: картинок в ветке — первая и две исправленные, не длиннее цепочки выше */
+export const BRANCH_VARIANTS = MAX_ATTEMPTS
 /** Промпт вместе с дописанными строками */
 export const MAX_FULL_PROMPT_LENGTH =
   MAX_PROMPT_LENGTH + (MAX_ATTEMPTS - 1) * (MAX_FIX_LENGTH + 1)

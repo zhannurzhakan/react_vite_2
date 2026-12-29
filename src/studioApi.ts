@@ -60,5 +60,15 @@ export const fixPrompt = (
   why: string,
 ) => call<{ line: string }>(password, `fix/${id}`, json({ prompt, question, why }))
 
+export const improvePrompt = (password: string, id: string, prompt: string) =>
+  call<{ prompt: string }>(password, `improve/${id}`, json({ prompt }))
+
+export const revisePhoto = (
+  password: string,
+  id: string,
+  version: string,
+  problems: CheckAnswer[],
+) => call<{ problem: string; line: string }>(password, `revise/${id}`, json({ version, problems }))
+
 export const publishPhoto = (password: string, id: string, version: string | null) =>
   call<{ current: string | null }>(password, `publish/${id}`, json({ version }))

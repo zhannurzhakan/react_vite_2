@@ -1,4 +1,4 @@
-import { CheckIcon, DownloadIcon, UploadIcon } from 'lucide-react'
+import { CheckIcon, DownloadIcon, TrophyIcon, UploadIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { products, type Product } from '../../shared/catalog'
@@ -23,13 +23,18 @@ import {
   checkPhoto,
   fixPrompt,
   generatePhoto,
+  improvePrompt,
   loadStudioProduct,
   publishPhoto,
+  revisePhoto,
   translatePrompt,
   uploadOriginal,
 } from '../studioApi'
 import { toSquarePng } from '../toPng'
+import { playBranch, type Branch, type TournamentSteps } from '../tournament'
+import { Answers } from './Answers'
 import { ToyArt } from './ToyArt'
+import { Tournament } from './Tournament'
 
 const PASSWORD_KEY = 'studio-password'
 
@@ -66,6 +71,7 @@ export default function Studio() {
   const [checks, setChecks] = useState<Record<string, CheckAnswer[]>>({})
   const [steps, setSteps] = useState<Step[]>([])
   const [outcome, setOutcome] = useState('')
+  const [branches, setBranches] = useState<Branch[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   const product = products.find((p) => p.id === productId)!
 
@@ -99,6 +105,7 @@ export default function Studio() {
     setNotice('')
     setSteps([])
     setOutcome('')
+    setBranches([])
   }
 
   // Пока идёт действие, товар и кнопки заблокированы: ответ придёт для того же товара
@@ -151,6 +158,7 @@ export default function Studio() {
     void run('Начинаем…', async () => {
       setSteps([])
       setOutcome('')
+      setBranches([])
       await prepare()
       const basePrompt = prompt.trim()
       let text = basePrompt
@@ -182,6 +190,42 @@ export default function Studio() {
         text = `${text}\n${line}`
       }
       setOutcome(`Сделано ${MAX_ATTEMPTS} попытки, но ответы «нет» остались. Выберите лучшую сами.`)
+    })
+
+  const startTournament = () =>
+    void run('Турнир идёт…', async () => {
+      const basePrompt = prompt.trim()
+      const sides = [false, true]
+      setSteps([])
+      setOutcome('')
+      setBranches(sides.map((improved) => ({ improved, variants: [], status: 'Готовимся…', error: '' })))
+      await prepare()
+
+      const actions: TournamentSteps = {
+        improve: async (text) => (await improvePrompt(password, productId, text)).prompt,
+        draw: async (text, base) => {
+          const { promptEn } = await translatePrompt(password, productId, text)
+          const version = await generatePhoto(password, productId, text, promptEn, base)
+          setData((old) => old && { ...old, versions: [...old.versions, version] })
+          return version
+        },
+        check: async (version) => {
+          const { answers } = await checkPhoto(password, productId, version)
+          setChecks((old) => ({ ...old, [version]: answers }))
+          return answers
+        },
+        revise: (version, problems) => revisePhoto(password, productId, version, problems),
+      }
+      // Ветки идут одновременно; если одна остановилась, другая всё равно доходит до конца
+      const results = await Promise.allSettled(
+        sides.map((improved, i) =>
+          playBranch(actions, basePrompt, improved, (branch) =>
+            setBranches((old) => old.map((item, j) => (j === i ? branch : item))),
+          ),
+        ),
+      )
+      const failed = results.find((result) => result.status === 'rejected')
+      if (failed) throw failed.reason
     })
 
   const check = (version: string) =>
@@ -260,6 +304,15 @@ export default function Studio() {
           <CheckIcon />
           Создать с проверкой
         </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!!busy || !data || !prompt.trim()}
+          onClick={startTournament}
+        >
+          <TrophyIcon />
+          Турнир
+        </Button>
         {translation && (
           <p className="text-sm text-muted-foreground">
             Перевод для модели: <span lang="en">{translation}</span>
@@ -312,6 +365,14 @@ export default function Studio() {
             </p>
           )}
         </section>
+      )}
+
+      {branches.length > 0 && (
+        <Tournament
+          branches={branches}
+          versionNumber={(id) => (data?.versions.findIndex((v) => v.id === id) ?? -1) + 1}
+          running={!!busy && branches.some((branch) => branch.status)}
+        />
       )}
 
       {!data ? (
@@ -389,22 +450,6 @@ function Failure({ text }: { text: string }) {
     <Alert variant="destructive">
       <AlertDescription>{text}</AlertDescription>
     </Alert>
-  )
-}
-
-function Answers({ answers }: { answers: CheckAnswer[] }) {
-  return (
-    <ul aria-label="Результат проверки" aria-live="polite" className="grid gap-1 text-sm">
-      {answers.map((item, i) => (
-        <li key={i}>
-          {item.question}{' '}
-          <strong className={item.answer === 'нет' ? 'text-destructive' : undefined}>
-            {item.answer}
-          </strong>
-          . <span className="text-muted-foreground">{item.why}</span>
-        </li>
-      ))}
-    </ul>
   )
 }
 
