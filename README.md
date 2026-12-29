@@ -15,9 +15,10 @@
 
 ## Структура
 
+- `inbox-rules.md` — правила для страницы `/inbox` «Разбор входящих»: цены, сроки и часы берутся только отсюда, не из каталога
 - `shared/catalog.ts` — товары, цены (в тенге) и стоимость доставки
 - `src/` — сайт на React; компоненты shadcn/ui в `src/components/ui`, цвета и тёмная тема в `src/index.css`
-- `worker/index.ts` — API: `GET /api/products`, `POST /api/orders`, `POST /api/consultant`, `POST /api/consultant/order`, `/api/studio/*` и `/api/photos/*` (`worker/studio.ts`)
+- `worker/index.ts` — API: `GET /api/products`, `POST /api/orders`, `POST /api/inbox` (`worker/inbox.ts`), `POST /api/consultant`, `POST /api/consultant/order`, `/api/studio/*` и `/api/photos/*` (`worker/studio.ts`)
 - `worker/order.ts`, `shared/order.ts` — функция `prepare_order` (только черновик) и подтверждение заказа кнопкой
 - `worker/consultant.ts` — ИИ-консультант: модель `@cf/google/gemma-4-26b-a4b-it` (Workers AI, binding `AI`) сама вызывает функцию `find_products`, код проверяет её аргументы и ищет по каталогу; локально binding ходит в настоящий Cloudflare (`dev: { remote: true }`)
 - `shared/consultant.ts` — лимит вопроса (500 символов), формат истории чата и журнала вызовов

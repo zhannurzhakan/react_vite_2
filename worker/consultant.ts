@@ -25,7 +25,7 @@ import {
 import { prepareOrder } from './order'
 
 // Бесплатная модель Workers AI. Другую не подставлять: часть моделей платные.
-const MODEL = '@cf/google/gemma-4-26b-a4b-it'
+export const MODEL = '@cf/google/gemma-4-26b-a4b-it'
 
 // Сколько раз можно обратиться к модели за один вопрос и сколько вызовов принять за раз
 // find_products, потом prepare_order и последний круг для ответа без функций

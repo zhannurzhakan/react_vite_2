@@ -1,4 +1,5 @@
 import { handleConsultant } from './consultant'
+import { handleInbox } from './inbox'
 import { loadNews, publicNews } from './news'
 import { handleOrderConfirm } from './order'
 import { catalogWithPhotos, handleStudio, servePhoto } from './studio'
@@ -97,6 +98,10 @@ export default {
 
     if (pathname === '/api/consultant/order' && request.method === 'POST') {
       return handleOrderConfirm(request)
+    }
+
+    if (pathname === '/api/inbox' && request.method === 'POST') {
+      return handleInbox(request, env)
     }
 
     if (pathname.startsWith('/api/studio/')) {
