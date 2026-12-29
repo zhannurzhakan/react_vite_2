@@ -1,3 +1,4 @@
+import type { LoadedNews, NewsRun } from '../shared/news'
 import type { CheckAnswer, PhotoVersion, StudioProduct, Vote } from '../shared/studio'
 
 export class StudioError extends Error {
@@ -83,3 +84,8 @@ export const votePhotos = (password: string, id: string, ballot: Ballot) =>
 
 export const publishPhoto = (password: string, id: string, version: string | null) =>
   call<{ current: string | null }>(password, `publish/${id}`, json({ version }))
+
+export const loadedNews = (password: string) => call<{ items: LoadedNews[] }>(password, 'news')
+
+export const refreshNews = (password: string) =>
+  call<NewsRun>(password, 'news', { method: 'POST' })

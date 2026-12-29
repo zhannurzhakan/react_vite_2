@@ -35,6 +35,7 @@ import { toSquarePng } from '../toPng'
 import { prepareBallot } from '../voteImages'
 import { playBranch, type Branch, type TournamentSteps, type Voting } from '../tournament'
 import { Answers } from './Answers'
+import { StudioNews } from './StudioNews'
 import { ToyArt } from './ToyArt'
 import { Tournament } from './Tournament'
 
@@ -303,6 +304,7 @@ export default function Studio() {
 
   return (
     <Page>
+      <StudioNews password={password} />
       <form onSubmit={create} className="grid max-w-xl gap-3">
         <Label htmlFor="product">Товар</Label>
         <NativeSelect

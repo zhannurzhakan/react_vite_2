@@ -1,4 +1,5 @@
 import { handleConsultant } from './consultant'
+import { loadNews, publicNews } from './news'
 import { handleOrderConfirm } from './order'
 import { catalogWithPhotos, handleStudio, servePhoto } from './studio'
 import {
@@ -82,6 +83,10 @@ export default {
       return Response.json(await catalogWithPhotos(env))
     }
 
+    if (pathname === '/api/news' && request.method === 'GET') {
+      return Response.json({ items: await publicNews(env) })
+    }
+
     if (pathname === '/api/orders' && request.method === 'POST') {
       return createOrder(request)
     }
@@ -103,5 +108,11 @@ export default {
     }
 
     return error('Не найдено', 404)
+  },
+
+  // Раз в день по расписанию из cloudflare.config.ts
+  async scheduled(_controller, env) {
+    const { added, today, failed } = await loadNews(env)
+    console.log('Новости по расписанию', { added, today, failed })
   },
 } satisfies ExportedHandler<Env>

@@ -5,14 +5,13 @@ import './index.css'
 
 // Фотостудия нужна только владельцу: грузим отдельным куском
 const Studio = lazy(() => import('./components/Studio'))
-const isStudio = location.pathname.replace(/\/$/, '') === '/studio'
+const News = lazy(() => import('./components/News'))
+const path = location.pathname.replace(/\/$/, '')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {isStudio ? (
-      <Suspense fallback={null}>
-        <Studio />
-      </Suspense>
+    {path === '/studio' || path === '/news' ? (
+      <Suspense fallback={null}>{path === '/studio' ? <Studio /> : <News />}</Suspense>
     ) : (
       <App />
     )}

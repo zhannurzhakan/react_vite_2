@@ -15,6 +15,7 @@ import {
   type StudioProduct,
   type Vote,
 } from '../shared/studio'
+import { loadNews, readNews } from './news'
 
 const IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-4b'
 const TRANSLATE_MODEL = '@cf/google/gemma-4-26b-a4b-it'
@@ -575,6 +576,11 @@ export async function handleStudio(request: Request, env: Env) {
   const { method } = request
 
   try {
+    // Новости не привязаны к товару; тексты из лент видит только владелец
+    if (action === 'news' && !productId) {
+      if (method === 'GET') return Response.json({ items: await readNews(env) })
+      if (method === 'POST') return Response.json(await loadNews(env))
+    }
     if (!productId || !isProduct(productId)) return fail('Не найдено', 404)
     if (action === 'translate' && method === 'POST') {
       return await translate(request, env, productId)

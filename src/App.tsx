@@ -1,4 +1,10 @@
-import { MessageCircleIcon, SearchIcon, ShoppingCartIcon, TreePineIcon } from 'lucide-react'
+import {
+  MessageCircleIcon,
+  NewspaperIcon,
+  SearchIcon,
+  ShoppingCartIcon,
+  TreePineIcon,
+} from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   categories,
@@ -10,7 +16,7 @@ import { Banner } from './components/Banner'
 import type { CartLine } from './components/CartDrawer'
 import { ProductCard } from './components/ProductCard'
 import { ThemeSwitch } from './components/ThemeSwitch'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
@@ -103,7 +109,14 @@ function App() {
             <span className="max-[359px]:hidden">Ёлкино</span>
           </a>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 sm:gap-2">
+            <a
+              href="/news"
+              className={buttonVariants({ variant: 'ghost', className: 'max-sm:size-9 max-sm:px-0' })}
+            >
+              <NewspaperIcon />
+              <span className="max-sm:sr-only">Новости</span>
+            </a>
             <ThemeSwitch mode={mode} onChange={chooseTheme} />
             <Button
               variant="outline"
@@ -245,6 +258,10 @@ function App() {
 
       <footer className="border-t px-4 py-6 pb-[calc(env(safe-area-inset-bottom)+1.5rem)] text-center text-sm text-muted-foreground">
         Ёлкино — демонстрационный магазин новогодних игрушек ·{' '}
+        <a href="/news" className="underline underline-offset-4">
+          Новости
+        </a>{' '}
+        ·{' '}
         <a href="/studio" className="underline underline-offset-4">
           Фотостудия
         </a>
