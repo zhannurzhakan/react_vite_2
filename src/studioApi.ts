@@ -41,8 +41,13 @@ export const uploadOriginal = (password: string, id: string, png: Blob) =>
 export const translatePrompt = (password: string, id: string, prompt: string) =>
   call<{ promptEn: string }>(password, `translate/${id}`, json({ prompt }))
 
-export const generatePhoto = (password: string, id: string, prompt: string, promptEn: string) =>
-  call<PhotoVersion>(password, `generate/${id}`, json({ prompt, promptEn }))
+export const generatePhoto = (
+  password: string,
+  id: string,
+  prompt: string,
+  promptEn: string,
+  basePrompt: string,
+) => call<PhotoVersion>(password, `generate/${id}`, json({ prompt, promptEn, basePrompt }))
 
 export const checkPhoto = (password: string, id: string, version: string) =>
   call<{ answers: CheckAnswer[] }>(password, `check/${id}`, json({ version }))

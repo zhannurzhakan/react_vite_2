@@ -23,6 +23,10 @@ const FIX_MODEL = '@cf/google/gemma-4-26b-a4b-it'
 //   current:<товар>              какая картинка стоит на сайте
 type Stored = Omit<PhotoVersion, 'url'>
 
+// Общее правило для любого товара: дописывается к каждому переводу для модели картинок
+const ONLY_PRODUCT_RULE =
+  'Only the product itself comes from the input image; everything else in the scene is exactly what this description names.'
+
 const photoUrl = (productId: string, imageId: string) => `/api/photos/${productId}/${imageId}`
 
 function fail(message: string, status = 400) {
@@ -132,7 +136,7 @@ async function translate(request: Request, env: Env, productId: string) {
         content:
           'You write the final English prompt for an image model that edits a product photo. The input is the product and the shop owner\'s request in Russian. ' +
           'First translate the request faithfully and keep every requirement: how many items, where and how they are placed, the setting, people. Do not drop, soften or replace anything, and add no new objects or people beyond a surface or support the product physically needs. ' +
-          'Then add two or three short sentences: the product is a real three-dimensional physical object made of the material that fits its description, with natural light and shadows, photographed rather than drawn; it keeps its original shape, and you write out its actual colours and pattern from the product description; it is sharp and clearly visible. Never mention a reference image or original photo. ' +
+          'Then add two or three short sentences: the product is a real three-dimensional physical object made of the material that fits its description, with natural light and shadows, photographed rather than drawn; it keeps its original shape, and you write out its actual colours and pattern from the product description; it is sharp and clearly visible. Never mention a reference image or original photo, unless the request asks to keep something from it. ' +
           'Make the scene physically believable. Give the real size from the description as a comparison a picture can show (for example: small, fits in an open palm), and keep it in proportion to hands, people and furniture; identical copies are all the same size. ' +
           'Every item stands, lies, hangs from a visible thread or hook, or is held: nothing floats. ' +
           'For a large place such as a hall, room or street, frame a close view: the product arranged neatly as a display on a table, stand or shelf in the foreground, with the place visible and softly blurred behind, so the small product stays clearly visible without being enlarged. ' +
@@ -148,7 +152,7 @@ async function translate(request: Request, env: Env, productId: string) {
   const content = output.choices?.[0]?.message?.content
   const promptEn = typeof content === 'string' ? content.trim() : ''
   if (!promptEn) return fail('Не получилось перевести промпт. Попробуйте ещё раз', 502)
-  return Response.json({ promptEn })
+  return Response.json({ promptEn: `${promptEn} ${ONLY_PRODUCT_RULE}` })
 }
 
 async function generate(request: Request, env: Env, productId: string) {
@@ -158,6 +162,7 @@ async function generate(request: Request, env: Env, productId: string) {
   const promptEn =
     typeof body.promptEn === 'string' ? body.promptEn.trim().slice(0, MAX_FULL_PROMPT_LENGTH * 3) : ''
   if (!prompt || !promptEn) return fail('Некорректный запрос')
+  const basePrompt = readPrompt(body.basePrompt)
 
   const original = await originalId(env, productId)
   const source = original
@@ -187,6 +192,7 @@ async function generate(request: Request, env: Env, productId: string) {
   const version: Stored = {
     id: crypto.randomUUID(),
     prompt,
+    ...(basePrompt && basePrompt !== prompt ? { basePrompt } : {}),
     promptEn,
     createdAt: new Date().toISOString(),
   }
@@ -255,7 +261,8 @@ async function check(request: Request, env: Env, productId: string) {
         content:
           'Ты проверяешь фото товара для интернет-магазина. Первая картинка — исходное фото товара, вторая — новая. ' +
           'Исходное фото может быть простым рисунком: объём, фактура, блики, фон и обстановка на новой картинке могут отличаться, это не делает товар другим. Сравнивай сам товар строго: это та вещь, что названа в названии, а форма, цвет и заметные детали исходного фото должны сохраниться. Если что-то из этого изменилось, это уже другой предмет. ' +
-          'Фон и обстановка сцены лишними не считаются. Лишнее — это то, что мешает покупателю понять, что он покупает: посторонние предметы на товаре или вплотную к нему, лишние части, лишние руки. ' +
+          'Посторонние предметы с исходного фото не должны переходить на новую картинку: всё, что есть на исходном фото кроме самого товара и о чём не просили в промпте владельца, на новой картинке лишнее. ' +
+          'Фон и обстановка сцены, названные в промпте или подходящие к нему, лишними не считаются. Лишнее — это то, что мешает покупателю понять, что он покупает: посторонние предметы на товаре или вплотную к нему, лишние части, лишние руки. ' +
           'Ответь на каждый вопрос про новую картинку: сначала одно короткое предложение по-русски с объяснением, затем «да» или «нет», согласное с этим объяснением. ' +
           'Отвечай только JSON вида {"answers":[{"why":"...","answer":"да"}]}, по одному элементу на вопрос, в том же порядке.',
       },
@@ -263,7 +270,7 @@ async function check(request: Request, env: Env, productId: string) {
         role: 'user',
         content: [
           { type: 'text', text: `Название товара: ${product.name} (${product.description})` },
-          { type: 'text', text: `Промпт, по которому сделана новая картинка: ${stored.prompt}` },
+          { type: 'text', text: `Промпт владельца: ${stored.basePrompt ?? stored.prompt}` },
           { type: 'text', text: 'Исходное фото:' },
           image(source),
           { type: 'text', text: 'Новая картинка:' },

@@ -120,13 +120,16 @@ export default function Studio() {
     setData((old) => old && { ...old, originalUrl })
   }
 
-  /** Перевод и один рисунок; label — подпись на кнопке перед каждым действием */
-  const draw = async (text: string, label: string) => {
+  /**
+   * Перевод и один рисунок; label — подпись на кнопке перед каждым действием,
+   * basePrompt — промпт без дописанных строк, с ним сверяет проверка
+   */
+  const draw = async (text: string, label: string, basePrompt = text) => {
     setBusy(`${label}переводим промпт…`)
     const { promptEn } = await translatePrompt(password, productId, text)
     setTranslation(promptEn)
     setBusy(`${label}создаём фото…`)
-    const version = await generatePhoto(password, productId, text, promptEn)
+    const version = await generatePhoto(password, productId, text, promptEn, basePrompt)
     setData((old) => old && { ...old, versions: [...old.versions, version] })
     return version
   }
@@ -149,10 +152,11 @@ export default function Studio() {
       setSteps([])
       setOutcome('')
       await prepare()
-      let text = prompt.trim()
+      const basePrompt = prompt.trim()
+      let text = basePrompt
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         const label = `Попытка ${attempt} из ${MAX_ATTEMPTS}: `
-        const version = await draw(text, label)
+        const version = await draw(text, label, basePrompt)
         const update = (change: Partial<Step>) =>
           setSteps((old) =>
             old.map((step) => (step.version.id === version.id ? { ...step, ...change } : step)),

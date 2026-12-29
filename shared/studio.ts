@@ -16,6 +16,11 @@ export interface PhotoVersion {
   id: string
   /** Промпт, как его написал владелец */
   prompt: string
+  /**
+   * «Создать с проверкой»: первоначальный промпт без дописанных строк.
+   * С ним сверяет картинку проверка; у обычной версии его нет.
+   */
+  basePrompt?: string
   /** Перевод, который получила модель */
   promptEn: string
   createdAt: string
